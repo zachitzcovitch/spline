@@ -71,10 +71,10 @@ security scheme. Use explicit document configuration for the deployed API.
 - 200/201 successes carry the Serialize output schema. 204 has no content. A 200
   JSON-null success and a bodyless 204 remain distinct.
 
-The canonical content type is `application/json`. Request-body prose also records
-the binding's accepted `+json` media types and fixed byte limit. Unknown/duplicate
-query keys and byte-level constraints are documented where OpenAPI schemas do not
-express the full wire rule.
+The canonical content type is `application/json`. Request-body prose records the
+accepted `+json` media types. Each operation's description records the wire
+rules OpenAPI schemas can't express: URL-form query encoding, refused unknown or
+duplicate query keys, and that operation's request-body byte limit.
 
 ## Directional schemas and component names
 

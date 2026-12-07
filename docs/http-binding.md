@@ -221,7 +221,9 @@ JSON request bodies accept `application/json` and application subtypes ending in
 `+json`, including content-type parameters. A missing/wrong media type receives
 415, invalid JSON/DTO/query input receives 400, and a body over the operation's
 limit (2 MiB unless its `body_limit` says otherwise) receives 413. The OpenAPI
-description states each operation's limit. Bodyless operations reject nonempty bodies. Default unmatched
+description states each operation's limit. The limit bounds bytes, not memory:
+a body decoded into `serde_json::Value` can take many times its size while it's
+held, so size a large limit for the requests a server holds at once. Bodyless operations reject nonempty bodies. Default unmatched
 routes and method rejections remain Axum's responses and are classified by clients
 as unmarked HTTP errors.
 

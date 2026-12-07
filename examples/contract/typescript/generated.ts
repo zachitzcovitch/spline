@@ -225,8 +225,13 @@ export function createUsersClient(
       }
     }
   };
+  // Schema steps a value may take before it's refused: a guard against
+  // runaway recursion, not a limit on data. Room for anything serde_json parses
+  // (128 levels): one level of a JSON value is three steps (its reference, the
+  // union, the list or object), plus the wrapper.
+  const traversalLimit = 512;
   const valid = (value: unknown, schema: __SplinekitWire, depth = 0): boolean => {
-    if (depth > 256) return false;
+    if (depth > traversalLimit) return false;
     const child = (value: unknown, schema: __SplinekitWire): boolean => valid(value, schema, depth + 1);
     switch (schema[0]) {
       case "null": return value === null;
@@ -270,7 +275,7 @@ export function createUsersClient(
   // from leaking into returned values or strict Rust DTOs; encoding maps
   // property names back to the wire and refuses unknown properties.
   const walk = (value: unknown, schema: __SplinekitWire, encoding: boolean, depth = 0): unknown => {
-    if (depth >= 256) return undefined;
+    if (depth >= traversalLimit) return undefined;
     const child = (value: unknown, schema: __SplinekitWire): unknown => walk(value, schema, encoding, depth + 1);
     switch (schema[0]) {
       case "ref": {

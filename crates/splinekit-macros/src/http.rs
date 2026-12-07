@@ -162,6 +162,20 @@ pub fn take(attributes: &mut Vec<syn::Attribute>) -> syn::Result<Option<Binding>
                     "body_limit needs a JSON body mapping",
                 ));
             }
+            // A literal zero is caught here; any other expression is checked
+            // when the contract is described.
+            if let syn::Expr::Lit(syn::ExprLit {
+                lit: syn::Lit::Int(value),
+                ..
+            }) = limit
+            {
+                if value.base10_parse::<u64>().ok() == Some(0) {
+                    return Err(syn::Error::new_spanned(
+                        limit,
+                        "body_limit must be at least one byte",
+                    ));
+                }
+            }
         }
         binding = Some(Binding {
             verb,

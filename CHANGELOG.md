@@ -18,6 +18,15 @@ release yet; the workspace version is a development version.
   `HttpBinding::body_limit()`, and the OpenAPI description states it. Without it
   the limit stays 2 MiB. `HttpBinding` gains the `body_limit` field.
 
+### Fixed
+
+- HTTP clients: the schema traversal limit is 512 steps (was 256), so a
+  `serde_json::Value` as deep as serde_json parses (128 levels, three steps
+  each) is read and sent by both generated clients; at 256 a value deeper than
+  about 83 levels was accepted by the server and refused by the client.
+- `body_limit = 0` is refused when the contract compiles, not only when it's
+  described.
+
 - HTTP: a contract can declare where its RFC 9457 problem types live,
   `#[http(problem_types = "https://example.com/errors")]` on the trait. Its routes
   then send `type` (the base, a slash, the code with hyphens) on every error, and

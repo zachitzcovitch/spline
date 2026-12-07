@@ -1,0 +1,5 @@
+error: body_limit must be at least one byte
+ --> tests/ui-http/body_limit_zero.rs:4:57
+  |
+4 |     #[http(post = "/items", body = "item", body_limit = 0)]
+  |                                                         ^

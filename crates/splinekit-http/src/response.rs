@@ -15,6 +15,12 @@ pub enum ResponsePolicy {
     Strict,
 }
 
+/// How many schema steps a response may take before it's refused: a guard
+/// against runaway recursion, not a limit on data. Room for anything
+/// serde_json parses (128 levels): one level of `serde_json::Value` is three
+/// steps (its reference, the union, the list or object), plus the wrapper.
+pub(crate) const TRAVERSAL_LIMIT: usize = 512;
+
 pub(crate) fn project(
     value: &Value,
     shape: &Shape,
@@ -31,7 +37,7 @@ fn project_at(
     policy: ResponsePolicy,
     depth: usize,
 ) -> Result<Value, String> {
-    if depth >= 256 {
+    if depth >= TRAVERSAL_LIMIT {
         return Err("response exceeds the schema traversal limit".into());
     }
     let child = |value: &Value, shape: &Shape| project_at(value, shape, graph, policy, depth + 1);
@@ -286,10 +292,16 @@ mod tests {
             project(&input, &root, &graph, ResponsePolicy::Compatible).unwrap(),
             json!({ "children": [{ "children": [] }] })
         );
-        let mut deep = json!({ "children": [] });
-        for _ in 0..100 {
-            deep = json!({ "children": [deep] });
-        }
-        assert!(project(&deep, &root, &graph, ResponsePolicy::Compatible).is_err());
+        // Three steps a level (reference, object, list): 100 levels fit the
+        // traversal limit, 200 don't.
+        let nest = |levels: usize| {
+            let mut deep = json!({ "children": [] });
+            for _ in 0..levels {
+                deep = json!({ "children": [deep] });
+            }
+            deep
+        };
+        assert!(project(&nest(100), &root, &graph, ResponsePolicy::Compatible).is_ok());
+        assert!(project(&nest(200), &root, &graph, ResponsePolicy::Compatible).is_err());
     }
 }
