@@ -1,8 +1,7 @@
 use serde_json::{json, Map, Value};
 use splinekit_contract::Operation;
 use splinekit_http_contract::{
-    application_error_schema, ErrorResponses, HttpMethod, HttpPlan, MAX_BODY_BYTES,
-    PROBLEM_CONTENT_TYPE,
+    application_error_schema, ErrorResponses, HttpMethod, HttpPlan, PROBLEM_CONTENT_TYPE,
 };
 
 use crate::{schema::Schemas, Result};
@@ -42,7 +41,8 @@ pub(crate) fn render(
         operation["summary"] = summary.into();
     }
     let wire = format!(
-        "Query parameters use URL form encoding. Duplicate or unknown query parameters are rejected. Request bodies are limited to {MAX_BODY_BYTES} bytes."
+        "Query parameters use URL form encoding. Duplicate or unknown query parameters are rejected. Request bodies are limited to {} bytes.",
+        plan.binding.body_limit()
     );
     operation["description"] = if op.documentation.is_empty() {
         wire

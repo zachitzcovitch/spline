@@ -31,6 +31,7 @@ fn binding<O: Schema>() -> splinekit::http::contract::ContractDescription {
                 path: "/value".into(),
                 body: None,
                 success_status: 200,
+                body_limit: None,
             },
         )
         .unwrap();

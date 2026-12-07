@@ -7,6 +7,13 @@ release yet; the workspace version is a development version.
 
 ### Added
 
+- HTTP: an operation can set its own request-body limit,
+  `#[http(post = "/documents", body = "request", body_limit = 64 * 1024 * 1024)]`
+  (an expression of type `usize`; a constant by absolute path). The server reads
+  at most that many bytes (413 `body_too_large` past it), the binding exposes it as
+  `HttpBinding::body_limit()`, and the OpenAPI description states it. Without it
+  the limit stays 2 MiB. `HttpBinding` gains the `body_limit` field.
+
 - HTTP: a contract can declare where its RFC 9457 problem types live,
   `#[http(problem_types = "https://example.com/errors")]` on the trait. Its routes
   then send `type` (the base, a slash, the code with hyphens) on every error, and

@@ -1,0 +1,5 @@
+error: body_limit needs a JSON body mapping
+ --> tests/ui-http/body_limit_without_body.rs:4:41
+  |
+4 |     #[http(get = "/items", body_limit = 1024)]
+  |                                         ^^^^

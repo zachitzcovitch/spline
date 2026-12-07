@@ -8,7 +8,7 @@ use serde::{de::DeserializeOwned, Serialize};
 use serde_json::{Map, Value};
 use splinekit_http_contract::{HttpPlan, Scalar};
 
-use crate::{json_content_type, ErrorPolicy, Fault, MAX_BODY_BYTES, PROBLEM_CONTENT_TYPE};
+use crate::{json_content_type, ErrorPolicy, Fault, PROBLEM_CONTENT_TYPE};
 use splinekit_http_contract::{problem_type, PROBLEM_MEMBERS};
 
 /// Request-owned context, suitable for an asynchronous per-request service factory.
@@ -193,13 +193,15 @@ pub async fn decode<I: DeserializeOwned>(request: Request, plan: &HttpPlan) -> R
             )));
         }
     }
-    let bytes = to_bytes(body, MAX_BODY_BYTES).await.map_err(|_| {
-        Fault::new(
-            413,
-            "body_too_large",
-            "request body exceeds the binding limit",
-        )
-    })?;
+    let bytes = to_bytes(body, plan.binding.body_limit())
+        .await
+        .map_err(|_| {
+            Fault::new(
+                413,
+                "body_too_large",
+                "request body exceeds the binding limit",
+            )
+        })?;
     if let Some(argument) = &plan.binding.body {
         if !json_content_type(
             parts

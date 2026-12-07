@@ -33,6 +33,8 @@ pub struct Binding {
     pub path: syn::LitStr,
     pub body: Option<syn::LitStr>,
     pub status: u16,
+    /// `body_limit = <usize expression>`: the most body bytes the server reads.
+    pub body_limit: Option<syn::Expr>,
 }
 
 /// The contract-level HTTP option: `#[http(problem_types = "https://…/errors")]`
@@ -89,6 +91,7 @@ pub fn take(attributes: &mut Vec<syn::Attribute>) -> syn::Result<Option<Binding>
         let mut route = None;
         let mut body = None;
         let mut status = None;
+        let mut body_limit = None;
         attribute.parse_nested_meta(|meta| {
             if let Some(verb) = Verb::parse(&meta.path) {
                 let path: syn::LitStr = meta.value()?.parse()?;
@@ -107,9 +110,16 @@ pub fn take(attributes: &mut Vec<syn::Attribute>) -> syn::Result<Option<Binding>
                 if status.replace(value.base10_parse::<u16>()?).is_some() {
                     return Err(meta.error("duplicate success status"));
                 }
+            } else if meta.path.is_ident("body_limit") {
+                if body_limit
+                    .replace(meta.value()?.parse::<syn::Expr>()?)
+                    .is_some()
+                {
+                    return Err(meta.error("duplicate body_limit"));
+                }
             } else {
                 return Err(meta.error(
-                    "supported HTTP options are get, post, put, patch, delete, body, and status",
+                    "supported HTTP options are get, post, put, patch, delete, body, status, and body_limit",
                 ));
             }
             Ok(())
@@ -145,11 +155,20 @@ pub fn take(attributes: &mut Vec<syn::Attribute>) -> syn::Result<Option<Binding>
                 "PUT and PATCH require a JSON body mapping",
             ));
         }
+        if let Some(limit) = &body_limit {
+            if body.is_none() {
+                return Err(syn::Error::new_spanned(
+                    limit,
+                    "body_limit needs a JSON body mapping",
+                ));
+            }
+        }
         binding = Some(Binding {
             verb,
             path,
             body,
             status,
+            body_limit,
         });
     }
     *attributes = retained;
@@ -217,8 +236,15 @@ impl Binding {
             None => quote!(::core::option::Option::None),
         };
         let status = self.status;
+        let body_limit = match &self.body_limit {
+            Some(limit) => {
+                quote_spanned!(syn::spanned::Spanned::span(limit)=> ::core::option::Option::Some::<usize>(#limit))
+            }
+            None => quote!(::core::option::Option::None),
+        };
         quote!(#runtime::http::contract::HttpBinding {
             method: #method, path: ::std::string::String::from(#path), body: #body, success_status: #status,
+            body_limit: #body_limit,
         })
     }
 }

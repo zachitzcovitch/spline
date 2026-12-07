@@ -50,6 +50,7 @@ fn http_application(resources: usize) -> splinekit::http::contract::ApplicationD
                     path: format!("/resources/{index}/{{id}}"),
                     body: None,
                     success_status: 200,
+                    body_limit: None,
                 },
             )
             .unwrap();

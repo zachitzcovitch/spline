@@ -63,6 +63,7 @@ fn binding(path: &str) -> HttpBinding {
         path: path.into(),
         body: Some("input".into()),
         success_status: 201,
+        body_limit: None,
     }
 }
 
@@ -100,6 +101,46 @@ fn binding_plans_preserve_authored_order_and_classify_url_arguments() {
         }
     );
     assert!(plan.query_parameters[1].optional);
+}
+
+#[test]
+fn a_body_limit_is_the_operation_s_own_and_needs_a_body() {
+    let mut limits = builder();
+    let limited = HttpBinding {
+        body_limit: Some(8 << 20),
+        ..binding("/items/{id}")
+    };
+    limits.bind("test.first", limited).unwrap();
+    let description = limits.finish().unwrap();
+    assert_eq!(
+        description.plans()["test.first"].binding.body_limit(),
+        8 << 20
+    );
+    assert_eq!(
+        binding("/items").body_limit(),
+        splinekit_http_contract::MAX_BODY_BYTES
+    );
+
+    for refused in [
+        HttpBinding {
+            body_limit: Some(0),
+            ..binding("/items")
+        },
+        HttpBinding {
+            body: None,
+            body_limit: Some(1024),
+            ..binding("/items")
+        },
+    ] {
+        let mut builder = builder();
+        assert!(
+            matches!(
+                builder.bind("test.first", refused.clone()),
+                Err(Error::Binding(_))
+            ),
+            "{refused:?}"
+        );
+    }
 }
 
 #[test]
@@ -197,6 +238,7 @@ fn no_content_requires_a_null_output_and_delete_is_bodyless() {
         path: "/items/{id}".into(),
         body: None,
         success_status: 204,
+        body_limit: None,
     };
     let mut neutral = NeutralBuilder::new("test", "").unwrap();
     neutral

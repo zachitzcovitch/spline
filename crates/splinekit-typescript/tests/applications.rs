@@ -75,6 +75,7 @@ fn http(application: ApplicationDescription) -> splinekit_http_contract::Applica
                     path: format!("/{group}"),
                     body: None,
                     success_status: 200,
+                    body_limit: None,
                 },
             )
             .unwrap();

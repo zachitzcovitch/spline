@@ -91,6 +91,7 @@ fn keyword_and_runtime_shadowing_parameters_receive_local_safe_names() {
                 path: "/safe".into(),
                 body: None,
                 success_status: 200,
+                body_limit: None,
             },
         )
         .unwrap();
@@ -133,6 +134,7 @@ fn http_runtime_insertion_does_not_rewrite_user_literals_as_template_markers() {
                 path: "/marker".into(),
                 body: Some("value".into()),
                 success_status: 200,
+                body_limit: None,
             },
         )
         .unwrap();
@@ -256,6 +258,7 @@ fn no_content_signatures_are_void_without_changing_the_json_unit_shape() {
                 path: "/empty".into(),
                 body: None,
                 success_status: 204,
+                body_limit: None,
             },
         )
         .unwrap();
@@ -267,6 +270,7 @@ fn no_content_signatures_are_void_without_changing_the_json_unit_shape() {
                 path: "/json".into(),
                 body: None,
                 success_status: 200,
+                body_limit: None,
             },
         )
         .unwrap();

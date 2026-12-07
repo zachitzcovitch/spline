@@ -42,6 +42,7 @@ fn binding(method: HttpMethod, path: &str) -> HttpBinding {
         path: path.into(),
         body: None,
         success_status: 200,
+        body_limit: None,
     }
 }
 

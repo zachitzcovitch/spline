@@ -20,6 +20,17 @@ pub struct HttpBinding {
     pub path: String,
     pub body: Option<String>,
     pub success_status: u16,
+    /// The most request-body bytes the server reads for this operation;
+    /// `None` is [`crate::MAX_BODY_BYTES`]. Only for operations with a JSON
+    /// body mapping.
+    pub body_limit: Option<usize>,
+}
+
+impl HttpBinding {
+    /// The most request-body bytes the server reads for this operation.
+    pub fn body_limit(&self) -> usize {
+        self.body_limit.unwrap_or(crate::MAX_BODY_BYTES)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -94,6 +105,13 @@ pub(crate) fn plan(operation: &Operation, binding: HttpBinding, graph: &Graph) -
         return Err(fail(
             "DELETE cannot have a JSON body mapping in this profile",
         ));
+    }
+    match binding.body_limit {
+        Some(0) => return Err(fail("body_limit must be at least one byte")),
+        Some(_) if binding.body.is_none() => {
+            return Err(fail("body_limit needs a JSON body mapping"));
+        }
+        _ => {}
     }
     if !binding.path.starts_with('/') || binding.path.contains(['?', '#']) {
         return Err(fail("path must be absolute without a query or fragment"));

@@ -70,8 +70,11 @@ the same.
 ## HTTP annotation and argument mapping
 
 The annotation accepts one of `get`, `post`, `put`, `patch`, or `delete` with a
-path, a `body = "argument"` mapping where applicable, and `status = 200`, `201`,
-or `204` (default 200).
+path, a `body = "argument"` mapping where applicable, `status = 200`, `201`,
+or `204` (default 200), and `body_limit = <usize expression>` for an operation
+whose JSON body may be larger (or must be smaller) than the default 2 MiB, such
+as `body_limit = 64 * 1024 * 1024` or a constant named by an absolute path
+(`crate::LIMIT`). A `body_limit` needs a body mapping, and zero is refused.
 
 | Input location | Rule |
 | --- | --- |
@@ -216,8 +219,9 @@ A request factory's faults use codes the application chooses, such as
 
 JSON request bodies accept `application/json` and application subtypes ending in
 `+json`, including content-type parameters. A missing/wrong media type receives
-415, invalid JSON/DTO/query input receives 400, and the fixed 2 MiB request-body
-limit receives 413. Bodyless operations reject nonempty bodies. Default unmatched
+415, invalid JSON/DTO/query input receives 400, and a body over the operation's
+limit (2 MiB unless its `body_limit` says otherwise) receives 413. The OpenAPI
+description states each operation's limit. Bodyless operations reject nonempty bodies. Default unmatched
 routes and method rejections remain Axum's responses and are classified by clients
 as unmarked HTTP errors.
 
