@@ -34,6 +34,8 @@ export type Array = string;
 
 export type Empty = { [key: string]: never };
 
+export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
+
 export type LabelsOutput = { [key: string]: (number | null)[] };
 
 export type LeftInput = {
@@ -44,6 +46,8 @@ export type LeftInput = {
 export type LeftOutput = {
   "right": RightOutput | null;
 };
+
+export type MetadataOutput = { [key: string]: JsonValue };
 
 export type NodeOfString = {
   "value": string;

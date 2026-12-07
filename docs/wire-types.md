@@ -85,11 +85,19 @@ directly. Each description matches the type's own Serde form.
 | `chrono` | `NaiveDate` | `YYYY-MM-DD` |
 | `url` | `url::Url` | the absolute URL |
 | `rust_decimal` | `rust_decimal::Decimal` | exact decimal string, such as `-12.50` |
+| `serde_json` | `serde_json::Value`, `serde_json::Map<String, Value>` | any JSON value (`JsonValue` in TypeScript); a JSON object of them |
 
 Some of these accept more on input than they produce: `Uuid` also reads other
 UUID spellings, and `Decimal` also reads JSON numbers. The description advertises
 the canonical form, which is what generated clients send. Dates are checked for
 years 0000–9999; chrono writes other years with a sign, which the check refuses.
+
+`serde_json::Value` is one named, recursive definition (`core.JsonValue`): null, a
+boolean, a number, a string, a list of values, or an object of values. Use it for
+data the service doesn't interpret, such as metadata an app attaches. An object's
+keys are data, so the TypeScript client keeps them as written instead of mapping
+names. Numbers are JSON numbers: TypeScript holds integers exactly only up to
+2^53 − 1.
 
 ```toml
 splinekit = { version = "0.1", features = ["http", "uuid", "chrono"] }

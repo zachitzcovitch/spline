@@ -178,6 +178,13 @@ pub fn build(reverse: bool) -> Result<(Graph, Vec<Root>)> {
                 Direction::Serialize,
             )?,
         ),
+        // Any JSON value: a recursive alias whose object keys are data.
+        Root::new(
+            "MetadataOutput",
+            Direction::Serialize,
+            registry
+                .register::<serde_json::Map<String, serde_json::Value>>(Direction::Serialize)?,
+        ),
         Root::new(
             "PairOutput",
             Direction::Serialize,

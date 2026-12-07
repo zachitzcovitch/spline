@@ -15,12 +15,14 @@ uuid = ["dep:uuid"]
 chrono = ["dep:chrono"]
 url = ["dep:url"]
 rust_decimal = ["dep:rust_decimal"]
+serde_json = ["dep:serde_json"]
 
 [dependencies]
 uuid = { workspace = true, optional = true }
 chrono = { workspace = true, optional = true }
 url = { workspace = true, optional = true }
 rust_decimal = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
 
 [dev-dependencies]
 uuid = { workspace = true, features = ["serde"] }

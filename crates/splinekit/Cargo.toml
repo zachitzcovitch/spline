@@ -19,6 +19,7 @@ uuid = ["splinekit-schema/uuid"]
 chrono = ["splinekit-schema/chrono"]
 url = ["splinekit-schema/url"]
 rust_decimal = ["splinekit-schema/rust_decimal"]
+serde_json = ["splinekit-schema/serde_json"]
 
 [dependencies]
 splinekit-schema.workspace = true

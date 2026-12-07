@@ -20,6 +20,7 @@ import type {
   UserListInput,
   Array as ShadowArray,
   Record as ShadowRecord,
+  MetadataOutput,
 } from "./generated";
 import { user as serializedUser, node as serializedNode } from "./wire-samples";
 
@@ -138,3 +139,13 @@ type UnusualChecks = [
   Expect<Equal<Unusual["quote\"line\n\\end\u2028"], string>>,
   Expect<Equal<Unusual["kind"], "literal\"\\\n\u2029">>,
 ];
+
+// Any JSON value nests, and an object's keys are the app's own (never renamed).
+const metadata: MetadataOutput = {
+  tax_year: 2025,
+  tags: ["a", { deep: [null, true, 1.5] }],
+  nothing: null,
+};
+// @ts-expect-error undefined is not JSON
+const notJson: MetadataOutput = { missing: undefined };
+

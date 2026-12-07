@@ -63,3 +63,43 @@ formatted!(
     "core.RustDecimal",
     StringFormat::Decimal
 );
+
+// Serde: the JSON value itself. One named, recursive definition: null, a
+// boolean, a number, a string, a list of values or an object of values. An
+// object's keys are data (the TypeScript client never renames them).
+#[cfg(feature = "serde_json")]
+impl crate::Schema for serde_json::Value {
+    fn info() -> crate::TypeInfo {
+        crate::TypeInfo::named("core.JsonValue")
+    }
+
+    fn describe(cx: &mut crate::Context<'_>) -> crate::Result<crate::Shape> {
+        use crate::Shape;
+        let value = cx.schema::<serde_json::Value>()?;
+        Ok(Shape::Union(vec![
+            Shape::Null,
+            Shape::Boolean,
+            Shape::Number { bits: 64 },
+            Shape::String,
+            Shape::Array(Box::new(value.clone())),
+            Shape::Map(Box::new(value)),
+        ]))
+    }
+}
+
+// Serde: a JSON object, keys as written.
+#[cfg(feature = "serde_json")]
+impl crate::Schema for serde_json::Map<String, serde_json::Value> {
+    fn info() -> crate::TypeInfo {
+        crate::TypeInfo::inline(crate::Name::applied(
+            "core.JsonObject",
+            vec![<serde_json::Value as crate::Schema>::info().name],
+        ))
+    }
+
+    fn describe(cx: &mut crate::Context<'_>) -> crate::Result<crate::Shape> {
+        Ok(crate::Shape::Map(Box::new(
+            cx.schema::<serde_json::Value>()?,
+        )))
+    }
+}

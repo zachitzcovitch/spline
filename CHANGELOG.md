@@ -7,6 +7,10 @@ release yet; the workspace version is a development version.
 
 ### Added
 
+- Schema: the `serde_json` feature describes `serde_json::Value` as any JSON
+  value (one recursive definition, `JsonValue` in TypeScript) and
+  `serde_json::Map<String, Value>` as an object of them, keys kept as written.
+
 - HTTP: an operation can set its own request-body limit,
   `#[http(post = "/documents", body = "request", body_limit = 64 * 1024 * 1024)]`
   (an expression of type `usize`; a constant by absolute path). The server reads

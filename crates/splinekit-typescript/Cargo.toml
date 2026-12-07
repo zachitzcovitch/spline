@@ -14,6 +14,6 @@ splinekit-contract.workspace = true
 splinekit-http-contract.workspace = true
 
 [dev-dependencies]
-splinekit.workspace = true
+splinekit = { workspace = true, features = ["serde_json"] }
 serde.workspace = true
 serde_json.workspace = true
