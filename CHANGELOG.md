@@ -20,10 +20,13 @@ release yet; the workspace version is a development version.
 
 ### Fixed
 
-- HTTP clients: the schema traversal limit is 512 steps (was 256), so a
-  `serde_json::Value` as deep as serde_json parses (128 levels, three steps
-  each) is read and sent by both generated clients; at 256 a value deeper than
-  about 83 levels was accepted by the server and refused by the client.
+- HTTP clients: the schema traversal limit is 512 steps (was 256). One level
+  of a `serde_json::Value` is three steps, so at 256 a value deeper than about
+  83 levels was accepted by the server and refused by the client's own walk.
+  Now the walk allows as much as serde_json parses (128 levels); JSON parsers'
+  own nesting limits still apply to the whole body (the Rust client parses a
+  response with serde_json's, so a value wrapped deeper in the response than
+  it was sent can still fail there).
 - `body_limit = 0` is refused when the contract compiles, not only when it's
   described.
 
