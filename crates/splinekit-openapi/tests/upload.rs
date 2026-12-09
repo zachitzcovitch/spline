@@ -40,7 +40,9 @@ fn an_upload_s_body_is_its_file_s_bytes() {
         .export_contract(&files::http::describe_with(&DeclaredErrors).unwrap())
         .unwrap();
     let json = doc.as_json();
-    let binary = json!({"schema": {"type": "string", "format": "binary"}});
+    // OpenAPI 3.1: raw bytes are a media type with no schema (a schema
+    // would describe a JSON value).
+    let binary = json!({});
 
     let put = &json["paths"]["/files/{name}"]["put"];
     assert_eq!(
@@ -76,7 +78,10 @@ fn an_upload_s_body_is_its_file_s_bytes() {
         blob["requestBody"]["content"],
         json!({"application/octet-stream": binary})
     );
-    assert!(blob["responses"].get("415").is_none(), "any type is taken");
+    assert!(
+        blob["responses"].get("415").is_some(),
+        "any type is taken, but not a content coding"
+    );
 
     // The document is valid OpenAPI.
     support::independent(&doc, json!([]));

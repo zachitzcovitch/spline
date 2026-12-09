@@ -11,8 +11,9 @@ export type __PREFIX__HttpOptions = {
   responsePolicy?: "compatible" | "strict";
   // @upload {
   /** Sends an upload whose call asks for progress (`fetch` reports none); by default
-   *  through XMLHttpRequest. Supply one when `fetch` is wrapped (a session token,
-   *  a refresh on 401) so those uploads get the same treatment. */
+   *  through XMLHttpRequest, for a client on the global fetch. A client given its
+   *  own `fetch` sends uploads through it, without progress, unless it supplies
+   *  this too (with the same treatment: a session token, a refresh on 401). */
   uploadWithProgress?: (
     url: globalThis.URL,
     init: globalThis.RequestInit,
@@ -231,6 +232,7 @@ export function create__PREFIX__Client(
   const message = (error: unknown): string => error instanceof globalThis.Error ? error.message : globalThis.String(error);
   // @upload {
   const uploadWithProgress = options.uploadWithProgress;
+  const ownFetch = options.fetch !== undefined;
   type __SplinekitUpload = Blob | Uint8Array | { data: Blob | Uint8Array; contentType?: string };
   type __SplinekitUploadOptions = {
     signal?: AbortSignal;
@@ -357,8 +359,13 @@ export function create__PREFIX__Client(
     // @upload {
     try {
       const progress = plan.upload !== null ? options?.onUploadProgress : undefined;
+      // XMLHttpRequest only for a client on the global fetch: one given its
+      // own fetch (a session token, a refresh on 401) keeps it, without
+      // progress, unless it names a progress sender too.
       const progressSender = uploadWithProgress
-        ?? (typeof (globalThis as { XMLHttpRequest?: unknown }).XMLHttpRequest === "function" ? sendWithProgress : undefined);
+        ?? (!ownFetch
+          && typeof (globalThis as { XMLHttpRequest?: unknown }).XMLHttpRequest === "function"
+          ? sendWithProgress : undefined);
       response = progress !== undefined && progressSender !== undefined
         ? await progressSender(url, init, progress)
         : await fetcher(url, init);

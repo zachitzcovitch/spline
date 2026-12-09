@@ -107,7 +107,9 @@ pub(crate) fn render(
             "content":{"application/json":{"schema":schemas.render(&argument.shape)?}}});
     }
     if let Some(upload) = &plan.binding.upload {
-        let binary = json!({"schema":{"type":"string","format":"binary"}});
+        // Raw bytes, in OpenAPI 3.1: a media type with no schema (a schema
+        // would describe a JSON value).
+        let binary = json!({});
         let content: Map<String, Value> = if upload.accept.is_empty() {
             [("application/octet-stream".to_owned(), binary)]
                 .into_iter()
@@ -154,12 +156,9 @@ pub(crate) fn render(
             json!({"$ref":"#/components/responses/ServiceErrorResponse"})
         }
     };
-    let restricted_types = plan.binding.body.is_some()
-        || plan
-            .binding
-            .upload
-            .as_ref()
-            .is_some_and(|upload| !upload.accept.is_empty());
+    // A JSON body takes one type; an upload refuses a content coding (and
+    // types outside `accept`).
+    let restricted_types = plan.binding.body.is_some() || plan.binding.upload.is_some();
     for status in [400, 413, 500]
         .into_iter()
         .chain(restricted_types.then_some(415))

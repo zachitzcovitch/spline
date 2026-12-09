@@ -205,13 +205,61 @@ async fn upload_body(
     if let Some(bytes) = upload.as_bytes() {
         return Ok(reqwest::Body::from(bytes.clone()));
     }
-    if let Some(length) = upload.known_length().await? {
-        headers.insert(
-            http::header::CONTENT_LENGTH,
-            http::HeaderValue::from(length),
-        );
+    let Some(length) = upload.known_length().await? else {
+        return Ok(reqwest::Body::wrap_stream(upload.into_stream()));
+    };
+    headers.insert(
+        http::header::CONTENT_LENGTH,
+        http::HeaderValue::from(length),
+    );
+    // Held to the length it states: past it the connection would quietly
+    // cut the file off and send it as if whole.
+    Ok(reqwest::Body::wrap_stream(Stated {
+        inner: upload.into_stream(),
+        remaining: length,
+    }))
+}
+
+/// An upload's bytes held to the length the request states: more fails the
+/// request before the extra bytes go out, and fewer fails it at the end.
+#[cfg(not(target_arch = "wasm32"))]
+struct Stated {
+    inner: splinekit_runtime::ByteStream,
+    remaining: u64,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl futures_core::Stream for Stated {
+    type Item = Result<bytes::Bytes, BoxError>;
+
+    fn poll_next(
+        mut self: Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Self::Item>> {
+        use std::task::Poll;
+        match self.inner.as_mut().poll_next(cx) {
+            Poll::Ready(Some(Ok(chunk))) => {
+                let size = chunk.len() as u64;
+                if size > self.remaining {
+                    self.remaining = 0;
+                    return Poll::Ready(Some(Err(
+                        "the upload sent more bytes than the length it stated".into(),
+                    )));
+                }
+                self.remaining -= size;
+                Poll::Ready(Some(Ok(chunk)))
+            }
+            Poll::Ready(None) if self.remaining > 0 => {
+                let missing = self.remaining;
+                self.remaining = 0;
+                Poll::Ready(Some(Err(format!(
+                    "the upload ended {missing} bytes short of the length it stated"
+                )
+                .into())))
+            }
+            other => other,
+        }
     }
-    Ok(reqwest::Body::wrap_stream(upload.into_stream()))
 }
 
 /// wasm32's fetch takes an upload's bytes (not a file or a stream).

@@ -401,3 +401,44 @@ async fn a_transport_hands_an_upload_to_a_router_in_process() {
         .unwrap();
     assert_eq!(stored.bytes, 10);
 }
+
+/// A stream that yields more than the length it stated isn't cut off at
+/// that length and stored as if whole: the call fails (review of piece 7,
+/// S3). One that yields fewer fails too.
+#[tokio::test]
+async fn a_stream_that_isnt_its_stated_length_fails_rather_than_being_cut() {
+    let base = serve(Backend::default()).await;
+    let client = files::http::Client::new(&base).unwrap();
+    for yielded in [20_usize, 5] {
+        let stream =
+            futures_util::stream::iter([Ok::<_, std::io::Error>(Bytes::from(vec![b'x'; yielded]))]);
+        let upload = Upload::stream(Some(10), stream).with_content_type("text/plain");
+        let result = client
+            .put_file(
+                "notes".into(),
+                format!("stated-{yielded}.txt"),
+                None,
+                upload,
+            )
+            .await;
+        assert!(result.is_err(), "{yielded} bytes stated as 10: {result:?}");
+    }
+}
+
+/// A body sent with a content coding (gzip) is refused, not handed over as
+/// the compressed bytes; `identity` is no coding (review of piece 7, S6).
+#[tokio::test]
+async fn a_coded_body_is_refused_rather_than_stored_compressed() {
+    let base = serve(Backend::default()).await;
+    for (coding, status) in [("gzip", 415), ("identity", 200)] {
+        let response = reqwest::Client::new()
+            .put(format!("{base}/folders/notes/files/coded.txt"))
+            .header("content-type", "text/plain")
+            .header("content-encoding", coding)
+            .body(vec![b'x'; 10])
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), status, "{coding}");
+    }
+}

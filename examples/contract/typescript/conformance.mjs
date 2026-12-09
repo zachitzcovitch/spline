@@ -82,6 +82,17 @@ const followed = await echo.upload("p.txt", new Blob(["hello"], { type: "text/pl
 });
 assert.deepEqual(followed, { ok: true, value: { name: "p.txt", bytes: 5, contentType: "text/plain" } });
 assert.deepEqual(progress, [{ loaded: 5, total: 5 }]);
+// A client given its own fetch (a session token, say) and no progress sender
+// keeps its fetch: no progress, but never a call without its treatment.
+let ownFetchCalls = 0;
+const ownFetch = createEchoClient(base, {
+  fetch: async (...args) => { ownFetchCalls++; return fetch(...args); },
+});
+const viaOwnFetch = await ownFetch.upload("f.txt", new Blob(["f"], { type: "text/plain" }), {
+  onUploadProgress: () => {},
+});
+assert.equal(viaOwnFetch.ok, true);
+assert.equal(ownFetchCalls, 1);
 delete globalThis.XMLHttpRequest;
 // A wrapped fetch's treatment (a session token, say) reaches those uploads
 // through the client's own progress sender.

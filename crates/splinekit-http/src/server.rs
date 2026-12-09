@@ -192,7 +192,8 @@ fn too_large() -> Fault {
 
 /// An upload operation's request: its path and query into the input, its
 /// body as the upload. Refused before any byte of the body is read when its
-/// media type isn't one the operation takes (415) or its declared length is
+/// media type isn't one the operation takes or it has a content coding (415),
+/// or its declared length is
 /// over the operation's `max_bytes` (413); a body that goes over as it's read
 /// ends the upload's stream with an error, and [`UploadLimit::respond`]
 /// answers 413.
@@ -215,6 +216,21 @@ pub async fn decode_upload<I: DeserializeOwned>(
             415,
             "unsupported_media_type",
             format!("expected one of {}", binding.accept.join(", ")),
+        ));
+    }
+    // The file is the body as sent: a coding (gzip) would hand the handler
+    // the compressed bytes and count them against the limit.
+    let coded = parts
+        .headers
+        .get_all(header::CONTENT_ENCODING)
+        .iter()
+        .flat_map(|value| value.to_str().unwrap_or("?").split(','))
+        .any(|coding| !coding.trim().eq_ignore_ascii_case("identity"));
+    if coded {
+        return Err(Fault::new(
+            415,
+            "unsupported_media_type",
+            "an upload is sent without a content coding (no Content-Encoding)",
         ));
     }
     let length = parts

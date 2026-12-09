@@ -169,7 +169,8 @@ The rules, checked when the contract compiles:
 `length()` (the request's `Content-Length`, when sent), and reads it once:
 `into_stream()` for chunks as they arrive, or `into_bytes()` for all of them.
 It may refuse before reading a byte. Before the handler runs, a `Content-Type`
-outside `accept` is refused with 415 `unsupported_media_type`, and a declared
+outside `accept`, or a body sent with a content coding (a `Content-Encoding`
+other than `identity`), is refused with 415 `unsupported_media_type`, and a declared
 `Content-Length` over `max_bytes` with 413 `body_too_large`; neither reads the
 body. A body that goes over `max_bytes` while it's read (sent without a length)
 ends the upload's stream with an error, and the response is 413
@@ -178,7 +179,9 @@ ends the upload's stream with an error, and the response is 413
 **The Rust client** takes an `Upload` built from bytes (`Upload::bytes`), a file
 (`Upload::path`, native targets; read when sent, with its length), or a stream
 (`Upload::stream(length, stream)`), with `with_content_type` (else
-`application/octet-stream`). It states the length when it knows it, and doesn't
+`application/octet-stream`). A stream that yields more or fewer bytes than the
+length it states fails the call (the connection would otherwise cut the extra
+off and send the file as if whole). It states the length when it knows it, and doesn't
 send one it knows is over `max_bytes` (an `Encode` error): a server refusing a
 file early may close the connection while the client is still sending, which
 would surface as a transport error instead of the 413. Bytes and files can be sent again by a transport
@@ -200,14 +203,14 @@ The media type is `contentType`, else the Blob's own type, else
 `application/octet-stream`. A file over `max_bytes` isn't sent (an `encode`
 failure). `fetch` reports no upload progress, so a call with
 `onUploadProgress` goes through `XMLHttpRequest` in a browser (elsewhere it's
-sent with `fetch` and reports none). Because that skips an injected `fetch`, a
-client whose `fetch` adds something (a session token, a refresh on 401) passes
-the same in `uploadWithProgress`. The upload types, controls and option exist
+sent with `fetch` and reports none). A client given its own `fetch` (one that
+adds a session token, or refreshes on 401) keeps sending through it, without
+progress, unless it also passes `uploadWithProgress` with the same treatment. The upload types, controls and option exist
 only in clients that have an upload operation.
 
-**OpenAPI** describes the body as `{ "type": "string", "format": "binary" }`
-under each accepted media type (or `application/octet-stream`), states the limit,
-and lists 413 (and 415 when only some types are taken).
+**OpenAPI** describes the body as each accepted media type (or
+`application/octet-stream`) with no schema, as OpenAPI 3.1 describes raw bytes,
+states the limit, and lists 413 and 415.
 
 One file per call. Several files, or files large enough to need resuming, are
 an application flow over several calls: create an upload, send each file to an
