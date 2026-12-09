@@ -430,7 +430,14 @@ async fn a_stream_that_isnt_its_stated_length_fails_rather_than_being_cut() {
 #[tokio::test]
 async fn a_coded_body_is_refused_rather_than_stored_compressed() {
     let base = serve(Backend::default()).await;
-    for (coding, status) in [("gzip", 415), ("identity", 200)] {
+    // Empty list elements are no coding (RFC 9110 §5.6.1).
+    for (coding, status) in [
+        ("gzip", 415),
+        ("identity, gzip", 415),
+        ("identity", 200),
+        ("", 200),
+        ("identity, ", 200),
+    ] {
         let response = reqwest::Client::new()
             .put(format!("{base}/folders/notes/files/coded.txt"))
             .header("content-type", "text/plain")

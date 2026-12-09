@@ -225,7 +225,9 @@ pub async fn decode_upload<I: DeserializeOwned>(
         .get_all(header::CONTENT_ENCODING)
         .iter()
         .flat_map(|value| value.to_str().unwrap_or("?").split(','))
-        .any(|coding| !coding.trim().eq_ignore_ascii_case("identity"));
+        // Empty list elements are no coding (RFC 9110 §5.6.1).
+        .map(str::trim)
+        .any(|coding| !coding.is_empty() && !coding.eq_ignore_ascii_case("identity"));
     if coded {
         return Err(Fault::new(
             415,
