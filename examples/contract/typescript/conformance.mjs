@@ -35,6 +35,67 @@ assert.equal(invalid.error.kind, "application");
 assert.equal(invalid.error.value.code, "invalid_name");
 
 const echo = createEchoClient(base);
+
+// Uploads: the file is the body, the name in the path.
+assert.deepEqual(await echo.upload("a b.txt", new Blob(["hello"], { type: "text/plain" })), {
+  ok: true, value: { name: "a b.txt", bytes: 5, contentType: "text/plain" },
+});
+assert.deepEqual((await echo.upload("raw", new Uint8Array([1, 2, 3]))).value,
+  { name: "raw", bytes: 3, contentType: "application/octet-stream" });
+assert.equal((await echo.upload("typed", { data: new Uint8Array([1]), contentType: "text/plain" })).value.contentType,
+  "text/plain");
+// One known to be over the limit isn't sent.
+const tooLarge = await echo.upload("big.txt", new Blob([new Uint8Array(1025)], { type: "text/plain" }));
+assert.equal(tooLarge.error.kind, "encode");
+assert.match(tooLarge.error.message, /1025 bytes/);
+const unaccepted = await echo.upload("p.png", new Blob(["x"], { type: "image/png" }));
+assert.equal(unaccepted.error.code, "unsupported_media_type");
+assert.equal((await echo.upload("none", "not a file")).error.kind, "encode");
+const cancelled = new AbortController();
+cancelled.abort();
+assert.equal((await echo.upload("c.txt", new Blob(["x"], { type: "text/plain" }), { signal: cancelled.signal })).error.kind,
+  "transport");
+// Progress goes through XMLHttpRequest; this stand-in sends with fetch.
+const progress = [];
+globalThis.XMLHttpRequest = class {
+  upload = { onprogress: null };
+  onload = null; onerror = null; onabort = null;
+  status = 0; responseText = ""; #headers = new Headers(); #method = "GET"; #url = "";
+  #responseHeaders = "";
+  open(method, url) { this.#method = method; this.#url = url; }
+  setRequestHeader(name, value) { this.#headers.set(name, value); }
+  getAllResponseHeaders() { return this.#responseHeaders; }
+  abort() { this.onabort?.(); }
+  send(body) {
+    const size = body instanceof Blob ? body.size : body.byteLength;
+    this.upload.onprogress?.({ loaded: size, total: size, lengthComputable: true });
+    fetch(this.#url, { method: this.#method, headers: this.#headers, body }).then(async (response) => {
+      this.status = response.status;
+      this.responseText = await response.text();
+      this.#responseHeaders = [...response.headers].map(([name, value]) => `${name}: ${value}`).join("\r\n");
+      this.onload?.();
+    }, () => this.onerror?.());
+  }
+};
+const followed = await echo.upload("p.txt", new Blob(["hello"], { type: "text/plain" }), {
+  onUploadProgress: (sent) => progress.push(sent),
+});
+assert.deepEqual(followed, { ok: true, value: { name: "p.txt", bytes: 5, contentType: "text/plain" } });
+assert.deepEqual(progress, [{ loaded: 5, total: 5 }]);
+delete globalThis.XMLHttpRequest;
+// A wrapped fetch's treatment (a session token, say) reaches those uploads
+// through the client's own progress sender.
+const sentWith = [];
+const wrapped = createEchoClient(base, {
+  uploadWithProgress: async (url, init, onProgress) => {
+    sentWith.push(new Headers(init.headers).get("content-type"));
+    onProgress({ loaded: 1, total: 1 });
+    return fetch(url, init);
+  },
+});
+const viaWrapper = await wrapped.upload("w.txt", new Blob(["w"], { type: "text/plain" }), { onUploadProgress: () => {} });
+assert.equal(viaWrapper.ok, true);
+assert.deepEqual(sentWith, ["text/plain"]);
 assert.deepEqual(await echo.health(), { ok: true, value: null });
 assert.deepEqual(await echo.noContent(), { ok: true, value: undefined });
 assert.deepEqual(await echo.command(false), { ok: true, value: undefined });

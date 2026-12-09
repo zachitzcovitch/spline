@@ -384,6 +384,7 @@ fn aliases_recursive_external_errors_and_whole_type_overrides_have_explicit_meta
                 body: None,
                 success_status: 200,
                 body_limit: None,
+                upload: None,
             },
         )
         .unwrap();
@@ -446,6 +447,7 @@ fn bind_with_error<E: Schema>() -> Result<(), String> {
                 body: None,
                 success_status: 200,
                 body_limit: None,
+                upload: None,
             },
         )
         .map_err(|error| error.to_string())

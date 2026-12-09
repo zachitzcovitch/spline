@@ -24,6 +24,58 @@ pub struct HttpBinding {
     /// `None` is [`crate::MAX_BODY_BYTES`]. Only for operations with a JSON
     /// body mapping.
     pub body_limit: Option<usize>,
+    /// The argument whose bytes are the whole request body (an upload),
+    /// instead of a JSON body.
+    pub upload: Option<UploadBinding>,
+}
+
+/// An upload operation's body: one argument's bytes, as they are.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UploadBinding {
+    /// The [`Upload`](https://docs.rs/splinekit) argument, the operation's
+    /// last. It isn't one of the operation's JSON arguments.
+    pub argument: String,
+    /// The most bytes the server reads; a declared length over it is refused
+    /// before any byte is read.
+    pub max_bytes: u64,
+    /// The media types taken (`type/subtype` or `type/*`); empty takes any.
+    pub accept: Vec<String>,
+}
+
+/// Whether `range` is a media range an upload can take: `type/subtype` or
+/// `type/*`, lowercase tokens.
+pub fn media_range(range: &str) -> bool {
+    let token = |part: &str| {
+        !part.is_empty()
+            && part
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "!#$&-^_.+".contains(c))
+    };
+    match range.split_once('/') {
+        Some((kind, subtype)) => token(kind) && (subtype == "*" || token(subtype)),
+        None => false,
+    }
+}
+
+/// Whether a request's `Content-Type` is one `accept` takes (any, when it's
+/// empty). Parameters after the type don't count.
+pub fn accepted(accept: &[String], content_type: Option<&str>) -> bool {
+    if accept.is_empty() {
+        return true;
+    }
+    let Some(media) = content_type
+        .and_then(|value| value.split(';').next())
+        .map(|value| value.trim().to_ascii_lowercase())
+    else {
+        return false;
+    };
+    let Some((kind, _)) = media.split_once('/') else {
+        return false;
+    };
+    accept.iter().any(|range| match range.strip_suffix("/*") {
+        Some(range_kind) => range_kind == kind,
+        None => *range == media,
+    })
 }
 
 impl HttpBinding {
@@ -98,13 +150,43 @@ pub(crate) fn plan(operation: &Operation, binding: HttpBinding, graph: &Graph) -
     {
         return Err(fail("PUT, PATCH, and DELETE must be mutations"));
     }
-    if matches!(binding.method, HttpMethod::Put | HttpMethod::Patch) && binding.body.is_none() {
-        return Err(fail("PUT and PATCH require a JSON body mapping"));
+    if matches!(binding.method, HttpMethod::Put | HttpMethod::Patch)
+        && binding.body.is_none()
+        && binding.upload.is_none()
+    {
+        return Err(fail(
+            "PUT and PATCH require a JSON body mapping or an upload",
+        ));
     }
     if binding.method == HttpMethod::Delete && binding.body.is_some() {
         return Err(fail(
             "DELETE cannot have a JSON body mapping in this profile",
         ));
+    }
+    if let Some(upload) = &binding.upload {
+        if matches!(binding.method, HttpMethod::Get | HttpMethod::Delete) {
+            return Err(fail("an upload is sent with POST, PUT or PATCH"));
+        }
+        if binding.body.is_some() || binding.body_limit.is_some() {
+            return Err(fail(
+                "an upload's body is its file: no JSON body mapping or body_limit (use max_bytes)",
+            ));
+        }
+        if upload.max_bytes == 0 {
+            return Err(fail("max_bytes must be at least one byte"));
+        }
+        if let Some(range) = upload.accept.iter().find(|range| !media_range(range)) {
+            return Err(fail(&format!(
+                "accept takes type/subtype or type/* media types, not {range:?}"
+            )));
+        }
+        if operation
+            .arguments
+            .iter()
+            .any(|argument| argument.name == upload.argument)
+        {
+            return Err(fail("the upload argument isn't one of the JSON arguments"));
+        }
     }
     match binding.body_limit {
         Some(0) => return Err(fail("body_limit must be at least one byte")),
@@ -149,6 +231,13 @@ pub(crate) fn plan(operation: &Operation, binding: HttpBinding, graph: &Graph) -
         {
             return Err(fail("path placeholder has no matching argument"));
         }
+    }
+    if binding
+        .upload
+        .as_ref()
+        .is_some_and(|upload| names.contains(&upload.argument))
+    {
+        return Err(fail("the upload argument can't be in the path"));
     }
     if let Some(body) = &binding.body {
         if names.contains(body)

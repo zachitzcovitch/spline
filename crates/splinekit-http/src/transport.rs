@@ -14,9 +14,57 @@ use std::task::{Context, Poll};
 use bytes::Bytes;
 use tower::{BoxError, Service, ServiceExt};
 
-/// A request as the client sends it. The body is [`Bytes`], so a layer can
-/// re-send it (after refreshing a token, say) without copying.
-pub type HttpRequest = http::Request<Bytes>;
+/// A request as the client sends it. A JSON body (or none) is [`Bytes`], so a
+/// layer can re-send it (after refreshing a token, say) without copying; an
+/// upload's can be sent again only when [`RequestBody::try_clone`] says so.
+pub type HttpRequest = http::Request<RequestBody>;
+
+/// A request's body.
+#[derive(Debug)]
+pub enum RequestBody {
+    /// JSON, or nothing: sent again as it is.
+    Bytes(Bytes),
+    /// An upload operation's file (bytes and files on disk can be sent
+    /// again; a stream can't).
+    Upload(splinekit_runtime::Upload),
+}
+
+impl RequestBody {
+    /// The same body again, when it can be sent again.
+    pub fn try_clone(&self) -> Option<Self> {
+        match self {
+            Self::Bytes(bytes) => Some(Self::Bytes(bytes.clone())),
+            Self::Upload(upload) => upload.try_clone().map(Self::Upload),
+        }
+    }
+
+    /// Its bytes, when they're in memory (any JSON body; an upload made from
+    /// bytes).
+    pub fn as_bytes(&self) -> Option<&Bytes> {
+        match self {
+            Self::Bytes(bytes) => Some(bytes),
+            Self::Upload(upload) => upload.as_bytes(),
+        }
+    }
+}
+
+impl From<Bytes> for RequestBody {
+    fn from(bytes: Bytes) -> Self {
+        Self::Bytes(bytes)
+    }
+}
+
+/// A request's body as the server's, for a transport that hands requests to a
+/// router in the same process (tests, an embedded server).
+#[cfg(feature = "server")]
+impl From<RequestBody> for axum::body::Body {
+    fn from(body: RequestBody) -> Self {
+        match body {
+            RequestBody::Bytes(bytes) => Self::from(bytes),
+            RequestBody::Upload(upload) => Self::from_stream(upload.into_stream()),
+        }
+    }
+}
 /// A response with its whole body read.
 pub type HttpResponse = http::Response<Bytes>;
 
@@ -113,7 +161,7 @@ impl ReqwestTransport {
 
 impl Service<HttpRequest> for ReqwestTransport {
     type Response = HttpResponse;
-    type Error = reqwest::Error;
+    type Error = BoxError;
     type Future = ReqwestFuture;
 
     fn poll_ready(&mut self, _: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
@@ -124,9 +172,14 @@ impl Service<HttpRequest> for ReqwestTransport {
         let client = self.client.clone();
         Box::pin(async move {
             let (parts, body) = request.into_parts();
+            let mut headers = parts.headers;
+            let body = match body {
+                RequestBody::Bytes(bytes) => reqwest::Body::from(bytes),
+                RequestBody::Upload(upload) => upload_body(upload, &mut headers).await?,
+            };
             let response = client
                 .request(parts.method, parts.uri.to_string())
-                .headers(parts.headers)
+                .headers(headers)
                 .body(body)
                 .send()
                 .await?;
@@ -141,11 +194,42 @@ impl Service<HttpRequest> for ReqwestTransport {
     }
 }
 
+/// An upload as reqwest's body: bytes as they are; a file or a stream
+/// streamed, with its `Content-Length` when known (so the server can refuse
+/// one that's too large before it's sent).
+#[cfg(not(target_arch = "wasm32"))]
+async fn upload_body(
+    upload: splinekit_runtime::Upload,
+    headers: &mut http::HeaderMap,
+) -> Result<reqwest::Body, BoxError> {
+    if let Some(bytes) = upload.as_bytes() {
+        return Ok(reqwest::Body::from(bytes.clone()));
+    }
+    if let Some(length) = upload.known_length().await? {
+        headers.insert(
+            http::header::CONTENT_LENGTH,
+            http::HeaderValue::from(length),
+        );
+    }
+    Ok(reqwest::Body::wrap_stream(upload.into_stream()))
+}
+
+/// wasm32's fetch takes an upload's bytes (not a file or a stream).
+#[cfg(target_arch = "wasm32")]
+async fn upload_body(
+    upload: splinekit_runtime::Upload,
+    _: &mut http::HeaderMap,
+) -> Result<reqwest::Body, BoxError> {
+    match upload.as_bytes() {
+        Some(bytes) => Ok(reqwest::Body::from(bytes.clone())),
+        None => Err("on wasm32 an upload is sent from bytes (Upload::bytes)".into()),
+    }
+}
+
 /// [`ReqwestTransport`]'s future: `Send` except on wasm32.
 #[cfg(not(target_arch = "wasm32"))]
 pub type ReqwestFuture =
-    Pin<Box<dyn Future<Output = Result<HttpResponse, reqwest::Error>> + Send + 'static>>;
+    Pin<Box<dyn Future<Output = Result<HttpResponse, BoxError>> + Send + 'static>>;
 /// [`ReqwestTransport`]'s future: `Send` except on wasm32.
 #[cfg(target_arch = "wasm32")]
-pub type ReqwestFuture =
-    Pin<Box<dyn Future<Output = Result<HttpResponse, reqwest::Error>> + 'static>>;
+pub type ReqwestFuture = Pin<Box<dyn Future<Output = Result<HttpResponse, BoxError>> + 'static>>;

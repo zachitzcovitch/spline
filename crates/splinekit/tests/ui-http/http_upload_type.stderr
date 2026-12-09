@@ -1,0 +1,48 @@
+error[E0308]: mismatched types
+ --> tests/ui-http/http_upload_type.rs:1:1
+  |
+1 | #[splinekit::contract(namespace = "test")]
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  | |
+  | expected `Upload`, found `String`
+  | arguments to this method are incorrect
+  |
+note: method defined here
+ --> $WORKSPACE/crates/splinekit-http/src/client.rs
+  |
+  |     pub async fn call_upload<I: Serialize, O: DeserializeOwned, E: DeserializeOwned>(
+  |                  ^^^^^^^^^^^
+  = note: this error originates in the attribute macro `splinekit::contract` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: an upload argument must be a `splinekit::Upload`, not `std::string::String`
+ --> tests/ui-http/http_upload_type.rs:2:7
+  |
+2 |   trait NotAnUpload {
+  |  _______^
+3 | |     #[mutation]
+4 | |     #[http(put = "/files", upload = "file", max_bytes = 10)]
+5 | |     async fn put(&self, file: String) -> Result<(), ()>;
+  | |____________________________________^ not a `splinekit::Upload`
+  |
+  = help: the trait `splinekit::__private::IsUpload` is not implemented for `std::string::String`
+help: the trait `splinekit::__private::IsUpload` is implemented for `splinekit::Upload`
+ --> src/lib.rs
+  |
+  |     impl IsUpload for splinekit_runtime::Upload {}
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+note: required by a bound in `splinekit::__private::assert_upload`
+ --> src/lib.rs
+  |
+  |     pub fn assert_upload<T: IsUpload>() {}
+  |                             ^^^^^^^^ required by this bound in `assert_upload`
+
+error[E0308]: mismatched types
+ --> tests/ui-http/http_upload_type.rs:1:1
+  |
+1 | #[splinekit::contract(namespace = "test")]
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  | |
+  | expected `String`, found `Upload`
+  | expected due to the type of this binding
+  |
+  = note: this error originates in the attribute macro `splinekit::contract` (in Nightly builds, run with -Z macro-backtrace for more info)

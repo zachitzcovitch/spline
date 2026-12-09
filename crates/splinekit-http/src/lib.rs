@@ -33,7 +33,7 @@ pub use server::RequestContext;
 pub use splinekit_http_contract as contract;
 pub use splinekit_macros::HttpError as Error;
 #[cfg(feature = "client")]
-pub use transport::{HttpRequest, HttpResponse, ReqwestTransport, Transport};
+pub use transport::{HttpRequest, HttpResponse, RequestBody, ReqwestTransport, Transport};
 
 use std::fmt;
 

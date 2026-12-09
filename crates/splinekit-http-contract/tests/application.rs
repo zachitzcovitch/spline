@@ -43,6 +43,7 @@ fn binding(method: HttpMethod, path: &str) -> HttpBinding {
         body: None,
         success_status: 200,
         body_limit: None,
+        upload: None,
     }
 }
 

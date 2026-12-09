@@ -95,6 +95,16 @@ pub struct Formats {
     pub status: splinekit::Open<EchoStatus>,
 }
 
+/// What an upload received.
+#[derive(Debug, PartialEq, Serialize, Deserialize, Schema)]
+#[splinekit(name = "conformance.Received")]
+#[serde(deny_unknown_fields)]
+pub struct Received {
+    pub name: String,
+    pub bytes: u32,
+    pub content_type: Option<String>,
+}
+
 /// The echo operations' one application error.
 #[derive(Debug, PartialEq, Serialize, Deserialize, Schema)]
 #[serde(tag = "code", rename_all = "snake_case")]
@@ -133,6 +143,16 @@ pub trait Echo {
     #[mutation]
     #[http(post = "/named", body = "input")]
     async fn named(&self, input: Named) -> Result<Named, EchoError>;
+
+    /// A file's size and media type, echoed.
+    #[mutation]
+    #[http(
+        put = "/files/{name}",
+        upload = "file",
+        max_bytes = 1024,
+        accept = ["text/plain", "application/octet-stream"]
+    )]
+    async fn upload(&self, name: String, file: splinekit::Upload) -> Result<Received, EchoError>;
 }
 pub type Empty = ();
 struct EchoService;
@@ -174,6 +194,16 @@ impl Echo for EchoService {
 
     async fn named(&self, input: Named) -> Result<Named, EchoError> {
         Ok(input)
+    }
+
+    async fn upload(&self, name: String, file: splinekit::Upload) -> Result<Received, EchoError> {
+        let content_type = file.content_type().map(str::to_owned);
+        let bytes = file.into_bytes().await.map_err(|_| EchoError::Rejected)?;
+        Ok(Received {
+            name,
+            bytes: u32::try_from(bytes.len()).unwrap(),
+            content_type,
+        })
     }
 }
 
@@ -268,6 +298,32 @@ async fn rust_and_generated_typescript_clients_call_the_same_server() {
         .source;
     let echo_path = directory.join("echo.ts");
     std::fs::write(&echo_path, generated).unwrap();
+    // The generated client, uploads and all, typechecks as the examples do.
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let tsc = tokio::process::Command::new(root.join("node_modules/.bin/tsc"))
+        .args([
+            "--noEmit",
+            "--strict",
+            "--exactOptionalPropertyTypes",
+            "--noUncheckedIndexedAccess",
+            "--target",
+            "ES2022",
+            "--module",
+            "ESNext",
+            "--moduleResolution",
+            "Bundler",
+            "--lib",
+            "ES2022,DOM",
+        ])
+        .arg(&echo_path)
+        .output()
+        .await
+        .unwrap();
+    assert!(
+        tsc.status.success(),
+        "the generated client doesn't typecheck:\n{}",
+        String::from_utf8_lossy(&tsc.stdout)
+    );
     for script in ["client.mjs", "conformance.mjs"] {
         let output = tokio::time::timeout(
             Duration::from_secs(30),
@@ -635,7 +691,7 @@ where
     S: splinekit::runtime::tower::Service<
             http::HttpRequest,
             Response = http::HttpResponse,
-            Error = reqwest::Error,
+            Error = splinekit::runtime::BoxError,
         > + Clone
         + Send
         + Sync
@@ -662,8 +718,11 @@ where
         let refreshes = Arc::clone(&self.refreshes);
         Box::pin(async move {
             let (parts, body) = request.into_parts();
-            let send = |token: String| {
-                let mut request = ::http::Request::new(body.clone());
+            // A body that can't be sent again (an upload's stream) gets no
+            // second try.
+            let again = body.try_clone();
+            let send = |token: String, body: http::RequestBody| {
+                let mut request = ::http::Request::new(body);
                 *request.method_mut() = parts.method.clone();
                 *request.uri_mut() = parts.uri.clone();
                 *request.headers_mut() = parts.headers.clone();
@@ -674,14 +733,17 @@ where
                 inner.clone().oneshot(request)
             };
             let current = token.lock().unwrap().clone();
-            let response = send(current).await?;
+            let response = send(current, body).await?;
+            let Some(again) = again else {
+                return Ok(response);
+            };
             if response.status() != ::http::StatusCode::UNAUTHORIZED {
                 return Ok(response);
             }
             refreshes.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             let fresh = String::from("fresh");
             *token.lock().unwrap() = fresh.clone();
-            Ok(send(fresh).await?)
+            send(fresh, again).await
         })
     }
 }

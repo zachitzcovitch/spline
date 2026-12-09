@@ -16,7 +16,9 @@ pub use errors::{
     problem_type, ErrorMapping, ErrorResponse, ErrorResponses, FRAMEWORK_CODES, MAX_BODY_BYTES,
     PROBLEM_CONTENT_TYPE, PROBLEM_MEMBERS,
 };
-pub use plan::{HttpBinding, HttpMethod, HttpPlan, Scalar, UrlParameter};
+pub use plan::{
+    accepted, media_range, HttpBinding, HttpMethod, HttpPlan, Scalar, UploadBinding, UrlParameter,
+};
 
 pub type Result<T> = std::result::Result<T, Error>;
 

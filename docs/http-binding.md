@@ -13,7 +13,8 @@ for PATCH field semantics and the 204 profile.
 
 The contract remains an operation/type description. HTTP method, path, body
 selection, and success status are binding metadata consumed by dispatch and both
-clients. Serde performs Rust encoding/decoding; the TypeScript client validates
+clients. An operation can also take a file as its whole body
+([uploads](#uploads)). Serde performs Rust encoding/decoding; the TypeScript client validates
 its serialized arguments and decoded response shapes using the schema graph.
 
 ## Explicit entry points and positional calls
@@ -75,16 +76,19 @@ or `204` (default 200), and `body_limit = <usize expression>` for an operation
 whose JSON body may be larger (or must be smaller) than the default 2 MiB, such
 as `body_limit = 64 * 1024 * 1024` or a constant named by an absolute path
 (`crate::LIMIT`). A `body_limit` needs a body mapping, and zero is refused.
+`upload = "file"` with `max_bytes` (and optionally `accept`) makes an argument's
+bytes the whole body instead ([uploads](#uploads)).
 
 | Input location | Rule |
 | --- | --- |
 | Path | A whole segment such as `{id}` selects the argument of that name. |
 | JSON body | `body = "input"` selects one argument's JSON value directly. |
+| Upload | `upload = "file"` selects the last argument, a `splinekit::Upload`, whose bytes are the body. |
 | Query | Remaining arguments become query parameters under their argument names. |
 
 GET is permitted only for queries and has no body. POST can bind either kind,
 including read-only searches. PUT/PATCH/DELETE must be mutations; PUT and PATCH
-require a body mapping, and DELETE is bodyless in this profile. Every operation
+require a body mapping or an upload, and DELETE is bodyless in this profile. Every operation
 in a selected HTTP contract needs a binding. Incomplete mappings do not invalidate
 neutral composition or in-process calls; selecting `::http::describe()` returns a
 missing-binding error. The base `splinekit` crate remains
@@ -123,6 +127,91 @@ placeholder names is rejected, including when the HTTP verbs differ, because
 Axum cannot merge those patterns safely. [`splinekit::api!`](application-composition.md)
 validates these conflicts across all declared resources before merging routers.
 Additional routes merged manually outside that application remain governed by Axum.
+
+## Uploads
+
+An operation can take one file as its whole request body: the other arguments
+travel in the path and query, so the server has them (and can refuse) before the
+first byte of the file arrives.
+
+```rust
+#[splinekit::contract]
+pub trait Files {
+    /// Store one file under `name`.
+    #[mutation]
+    #[http(
+        put = "/folders/{folder}/files/{name}",
+        upload = "file",
+        max_bytes = 50 * 1024 * 1024,
+        accept = ["text/plain", "application/pdf", "image/*"]
+    )]
+    async fn put_file(
+        &self,
+        folder: String,
+        name: String,
+        file: splinekit::Upload,
+    ) -> Result<Stored, Refused>;
+}
+```
+
+The rules, checked when the contract compiles:
+
+- `upload` names the operation's **last** argument, a `splinekit::Upload`. It
+  isn't a JSON argument: it isn't in the input schema, the TypeScript input type
+  or the OpenAPI parameters.
+- `max_bytes` is required (an expression of type `u64`; at least one byte).
+  `accept` lists media types as `type/subtype` or `type/*`; without it any type
+  (or none) is taken.
+- An upload is sent with POST, PUT or PATCH, with no `body` mapping or
+  `body_limit` beside it, and its argument isn't in the path.
+
+**On the server** the handler gets the `Upload` with its `content_type()` and
+`length()` (the request's `Content-Length`, when sent), and reads it once:
+`into_stream()` for chunks as they arrive, or `into_bytes()` for all of them.
+It may refuse before reading a byte. Before the handler runs, a `Content-Type`
+outside `accept` is refused with 415 `unsupported_media_type`, and a declared
+`Content-Length` over `max_bytes` with 413 `body_too_large`; neither reads the
+body. A body that goes over `max_bytes` while it's read (sent without a length)
+ends the upload's stream with an error, and the response is 413
+`body_too_large` whatever the handler returned.
+
+**The Rust client** takes an `Upload` built from bytes (`Upload::bytes`), a file
+(`Upload::path`, native targets; read when sent, with its length), or a stream
+(`Upload::stream(length, stream)`), with `with_content_type` (else
+`application/octet-stream`). It states the length when it knows it, and doesn't
+send one it knows is over `max_bytes` (an `Encode` error): a server refusing a
+file early may close the connection while the client is still sending, which
+would surface as a transport error instead of the 413. Bytes and files can be sent again by a transport
+layer ([`RequestBody::try_clone`](#transports-and-layers)); a stream can't. On
+wasm32 an upload is sent from bytes.
+
+**The TypeScript client** takes the file after the JSON arguments: a `Blob` (a
+browser `File`, Node's `fs.openAsBlob`), a `Uint8Array`, or
+`{ data, contentType }`, and then optional controls:
+
+```typescript
+const result = await files.putFile("notes", "plan.pdf", file, {
+  signal: controller.signal,
+  onUploadProgress: ({ loaded, total }) => showProgress(loaded / total),
+});
+```
+
+The media type is `contentType`, else the Blob's own type, else
+`application/octet-stream`. A file over `max_bytes` isn't sent (an `encode`
+failure). `fetch` reports no upload progress, so a call with
+`onUploadProgress` goes through `XMLHttpRequest` in a browser (elsewhere it's
+sent with `fetch` and reports none). Because that skips an injected `fetch`, a
+client whose `fetch` adds something (a session token, a refresh on 401) passes
+the same in `uploadWithProgress`. The upload types, controls and option exist
+only in clients that have an upload operation.
+
+**OpenAPI** describes the body as `{ "type": "string", "format": "binary" }`
+under each accepted media type (or `application/octet-stream`), states the limit,
+and lists 413 (and 415 when only some types are taken).
+
+One file per call. Several files, or files large enough to need resuming, are
+an application flow over several calls: create an upload, send each file to an
+upload operation, then let the server process them.
 
 ## Wire responses
 
@@ -304,7 +393,7 @@ disables redirects. No automatic retries are added by Splinekit.
 ### Transports and layers
 
 `Client::with_transport(base, transport)` sends through any Tower service from
-`splinekit::http::HttpRequest` (an `http::Request<Bytes>`) to `HttpResponse`.
+`splinekit::http::HttpRequest` (an `http::Request<RequestBody>`) to `HttpResponse`.
 `ReqwestTransport` is the default. Authentication, session refresh, retries and
 timeouts are layers around it, written once for every generated client:
 
@@ -314,8 +403,10 @@ let transport = RefreshOnce { inner: ReqwestTransport::new(reqwest::Client::new(
 let client = users::http::Client::with_transport("https://api.example.com", transport)?;
 ```
 
-The request body is `Bytes`, so a layer can re-send it without copying. A
-transport must be `Clone`; on native targets it and its futures must also be
+A JSON body (or none) is `RequestBody::Bytes`, so a layer can re-send it without
+copying; an upload's is `RequestBody::Upload`, which can be sent again only when
+`RequestBody::try_clone` returns it (bytes and files, not streams). A layer that
+re-sends asks `try_clone` first. A transport must be `Clone`; on native targets it and its futures must also be
 `Send` (and `Sync`), on wasm32 they needn't be, since browser futures aren't.
 `examples/contract/tests/http.rs` has a complete refresh-once layer. Whether a
 request is safe to repeat is the application's call: the client sends each

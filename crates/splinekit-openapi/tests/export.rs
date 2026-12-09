@@ -32,6 +32,7 @@ fn binding<O: Schema>() -> splinekit::http::contract::ContractDescription {
                 body: None,
                 success_status: 200,
                 body_limit: None,
+                upload: None,
             },
         )
         .unwrap();

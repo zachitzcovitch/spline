@@ -1,0 +1,41 @@
+error: upload must name the operation's last argument (a splinekit::Upload)
+ --> tests/ui-http/http_upload_invalid.rs:4:44
+  |
+4 |     #[http(put = "/files/{name}", upload = "file", max_bytes = 10)]
+  |                                            ^^^^^^
+
+error: an upload's body is its file: no JSON body mapping or body_limit (use max_bytes)
+  --> tests/ui-http/http_upload_invalid.rs:11:53
+   |
+11 |     #[http(post = "/files", body = "meta", upload = "file", max_bytes = 10)]
+   |                                                     ^^^^^^
+
+error: an upload is sent with POST, PUT or PATCH
+  --> tests/ui-http/http_upload_invalid.rs:18:40
+   |
+18 |     #[http(delete = "/files", upload = "file", max_bytes = 10)]
+   |                                        ^^^^^^
+
+error: an upload needs max_bytes: the most bytes the server reads
+  --> tests/ui-http/http_upload_invalid.rs:25:37
+   |
+25 |     #[http(put = "/files", upload = "file")]
+   |                                     ^^^^^^
+
+error: upload must name the operation's last argument (a splinekit::Upload)
+  --> tests/ui-http/http_upload_invalid.rs:32:37
+   |
+32 |     #[http(put = "/files", upload = "missing", max_bytes = 10)]
+   |                                     ^^^^^^^^^
+
+error: accept takes type/subtype or type/* media types, in lowercase
+  --> tests/ui-http/http_upload_invalid.rs:39:71
+   |
+39 |     #[http(put = "/files", upload = "file", max_bytes = 10, accept = ["text"])]
+   |                                                                       ^^^^^^
+
+error: max_bytes and accept are for an upload: name it with upload = "…"
+  --> tests/ui-http/http_upload_invalid.rs:46:56
+   |
+46 |     #[http(post = "/files", body = "meta", max_bytes = 10)]
+   |                                                        ^^

@@ -8,9 +8,20 @@ repository.workspace = true
 readme.workspace = true
 description = "Protocol-neutral typed Tower execution for Splinekit operations"
 
+[features]
+default = []
+# `Upload::path`: a file on disk, read when it's sent (native targets).
+fs = ["dep:tokio"]
+
 [dependencies]
 tower.workspace = true
 splinekit-contract.workspace = true
+bytes.workspace = true
+futures-core.workspace = true
+futures-util.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+tokio = { workspace = true, optional = true, features = ["fs", "io-util"] }
 
 [dev-dependencies]
 tokio.workspace = true

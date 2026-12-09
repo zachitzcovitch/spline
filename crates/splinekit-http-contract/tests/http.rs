@@ -64,6 +64,7 @@ fn binding(path: &str) -> HttpBinding {
         body: Some("input".into()),
         success_status: 201,
         body_limit: None,
+        upload: None,
     }
 }
 
@@ -239,6 +240,7 @@ fn no_content_requires_a_null_output_and_delete_is_bodyless() {
         body: None,
         success_status: 204,
         body_limit: None,
+        upload: None,
     };
     let mut neutral = NeutralBuilder::new("test", "").unwrap();
     neutral

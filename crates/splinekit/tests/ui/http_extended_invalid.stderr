@@ -4,7 +4,7 @@ error: PUT, PATCH, and DELETE must be mutations
 4 |     #[http(put = "/test", body = "input")]
   |                  ^^^^^^^
 
-error: PUT and PATCH require a JSON body mapping
+error: PUT and PATCH require a JSON body mapping or an upload
   --> tests/ui/http_extended_invalid.rs:11:5
    |
 11 |     #[http(patch = "/test")]

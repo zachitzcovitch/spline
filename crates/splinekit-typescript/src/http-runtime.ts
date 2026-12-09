@@ -9,6 +9,16 @@ export type __PREFIX__HttpOptions = {
   headers?: { [name: string]: string };
   /** Compatible projects closed response objects onto known fields. Requests remain schema-checked. */
   responsePolicy?: "compatible" | "strict";
+  // @upload {
+  /** Sends an upload whose call asks for progress (`fetch` reports none); by default
+   *  through XMLHttpRequest. Supply one when `fetch` is wrapped (a session token,
+   *  a refresh on 401) so those uploads get the same treatment. */
+  uploadWithProgress?: (
+    url: globalThis.URL,
+    init: globalThis.RequestInit,
+    onProgress: (progress: { loaded: number; total: number }) => void,
+  ) => Promise<globalThis.Response>;
+  // @upload }
 };
 
 /** What an application error carries besides its value: the HTTP status it was answered with. */
@@ -209,17 +219,84 @@ export function create__PREFIX__Client(
   type __SplinekitPlan = {
     method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
     path: string; body: string | null; status: number;
+    // @upload {
+    /** An upload's most bytes (its file is the body), or null. */
+    upload: number | null;
+    // @upload }
     paths: string[]; queries: [string, boolean][];
     input: __SplinekitWire; output: __SplinekitWire;
     /** Declared application errors: [status (0 = any), codes, wire shape]. */
     errors: [number, string[], __SplinekitWire][];
   };
   const message = (error: unknown): string => error instanceof globalThis.Error ? error.message : globalThis.String(error);
+  // @upload {
+  const uploadWithProgress = options.uploadWithProgress;
+  type __SplinekitUpload = Blob | Uint8Array | { data: Blob | Uint8Array; contentType?: string };
+  type __SplinekitUploadOptions = {
+    signal?: AbortSignal;
+    onUploadProgress?: (progress: { loaded: number; total: number }) => void;
+  };
+  // XMLHttpRequest as far as an upload uses it, so a client typed without the
+  // DOM library still compiles; it's only there in browsers.
+  type __SplinekitXhr = {
+    open(method: string, url: string): void;
+    setRequestHeader(name: string, value: string): void;
+    getAllResponseHeaders(): string;
+    send(body: unknown): void;
+    abort(): void;
+    readonly status: number;
+    readonly responseText: string;
+    upload: { onprogress: ((event: { loaded: number; total: number; lengthComputable: boolean }) => void) | null };
+    onload: (() => void) | null;
+    onerror: (() => void) | null;
+    onabort: (() => void) | null;
+  };
+  // Upload progress needs XMLHttpRequest: fetch reports none.
+  const sendWithProgress = (
+    url: globalThis.URL,
+    init: globalThis.RequestInit,
+    onProgress: (progress: { loaded: number; total: number }) => void,
+  ): Promise<globalThis.Response> => new globalThis.Promise((resolve, reject) => {
+    const Xhr = (globalThis as unknown as { XMLHttpRequest: new () => __SplinekitXhr }).XMLHttpRequest;
+    const request = new Xhr();
+    const signal = init.signal;
+    if (signal?.aborted) {
+      reject(new globalThis.Error("the upload was cancelled"));
+      return;
+    }
+    request.open(init.method ?? "GET", url.toString());
+    new globalThis.Headers(init.headers).forEach((value, name) => request.setRequestHeader(name, value));
+    request.upload.onprogress = (event) =>
+      onProgress({ loaded: event.loaded, total: event.lengthComputable ? event.total : event.loaded });
+    request.onload = () => {
+      const headers = new globalThis.Headers();
+      for (const line of request.getAllResponseHeaders().split(/\r?\n/)) {
+        const colon = line.indexOf(":");
+        if (colon > 0) headers.append(line.slice(0, colon).trim(), line.slice(colon + 1).trim());
+      }
+      const empty = [204, 205, 304].includes(request.status);
+      resolve(new globalThis.Response(empty ? null : request.responseText, { status: request.status, headers }));
+    };
+    request.onerror = () => reject(new globalThis.Error("the upload failed to send"));
+    request.onabort = () => reject(new globalThis.Error("the upload was cancelled"));
+    signal?.addEventListener("abort", () => request.abort(), { once: true });
+    request.send(init.body);
+  });
+  // @upload }
   const jsonType = (response: globalThis.Response): boolean => {
     const type = response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
     return type === "application/json" || (type?.startsWith("application/") === true && type.endsWith("+json"));
   };
+  // @upload {
+  const call = async <O, E>(
+    plan: __SplinekitPlan,
+    argumentsObject: unknown,
+    upload?: __SplinekitUpload,
+    options?: __SplinekitUploadOptions,
+  ): Promise<__PREFIX__Result<O, E, __PREFIX__HttpFailure, __PREFIX__HttpErrorContext>> => {
+  // @upload } else {
   const call = async <O, E>(plan: __SplinekitPlan, argumentsObject: unknown): Promise<__PREFIX__Result<O, E, __PREFIX__HttpFailure, __PREFIX__HttpErrorContext>> => {
+  // @upload }
     let url: globalThis.URL;
     let init: globalThis.RequestInit;
     try {
@@ -252,11 +329,43 @@ export function create__PREFIX__Client(
         headers.set("content-type", "application/json");
         init.body = body;
       }
+      // @upload {
+      if (plan.upload !== null) {
+        // The file is the whole body, with its media type.
+        const bare = upload instanceof globalThis.Blob || upload instanceof globalThis.Uint8Array;
+        const data = bare ? upload : upload?.data;
+        if (!(data instanceof globalThis.Blob || data instanceof globalThis.Uint8Array)) {
+          throw new globalThis.TypeError("missing file: a Blob, a Uint8Array, or { data, contentType }");
+        }
+        // One known to be over the limit isn't sent: the server would refuse
+        // it, maybe while it's still being sent.
+        const size = data instanceof globalThis.Blob ? data.size : data.byteLength;
+        if (size > plan.upload) {
+          throw new globalThis.TypeError(`the upload is ${size} bytes; this operation takes at most ${plan.upload}`);
+        }
+        const declared = bare ? undefined : upload?.contentType;
+        headers.set("content-type", declared
+          ?? (data instanceof globalThis.Blob && data.type !== "" ? data.type : "application/octet-stream"));
+        init.body = data as globalThis.BodyInit;
+        if (options?.signal !== undefined) init.signal = options.signal;
+      }
+      // @upload }
     } catch (error) {
       return { ok: false, error: { kind: "encode", message: message(error) } };
     }
     let response: globalThis.Response;
+    // @upload {
+    try {
+      const progress = plan.upload !== null ? options?.onUploadProgress : undefined;
+      const progressSender = uploadWithProgress
+        ?? (typeof (globalThis as { XMLHttpRequest?: unknown }).XMLHttpRequest === "function" ? sendWithProgress : undefined);
+      response = progress !== undefined && progressSender !== undefined
+        ? await progressSender(url, init, progress)
+        : await fetcher(url, init);
+    }
+    // @upload } else {
     try { response = await fetcher(url, init); }
+    // @upload }
     catch (error) { return { ok: false, error: { kind: "transport", message: message(error) } }; }
     const success = response.status === plan.status;
     if (success && response.status === 204) {

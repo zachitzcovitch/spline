@@ -35,6 +35,27 @@ pub struct Binding {
     pub status: u16,
     /// `body_limit = <usize expression>`: the most body bytes the server reads.
     pub body_limit: Option<syn::Expr>,
+    /// `upload = "<argument>"`: that argument's bytes are the whole body.
+    pub upload: Option<syn::LitStr>,
+    /// `max_bytes = <u64 expression>`: the most bytes of an upload.
+    pub max_bytes: Option<syn::Expr>,
+    /// `accept = ["type/subtype", …]`: the media types an upload takes.
+    pub accept: Vec<syn::LitStr>,
+}
+
+/// Whether `range` is `type/subtype` or `type/*` in lowercase tokens (as the
+/// binding checks it).
+fn media_range(range: &str) -> bool {
+    let token = |part: &str| {
+        !part.is_empty()
+            && part
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "!#$&-^_.+".contains(c))
+    };
+    match range.split_once('/') {
+        Some((kind, subtype)) => token(kind) && (subtype == "*" || token(subtype)),
+        None => false,
+    }
 }
 
 /// The contract-level HTTP option: `#[http(problem_types = "https://…/errors")]`
@@ -92,6 +113,9 @@ pub fn take(attributes: &mut Vec<syn::Attribute>) -> syn::Result<Option<Binding>
         let mut body = None;
         let mut status = None;
         let mut body_limit = None;
+        let mut upload = None;
+        let mut max_bytes = None;
+        let mut accept = None;
         attribute.parse_nested_meta(|meta| {
             if let Some(verb) = Verb::parse(&meta.path) {
                 let path: syn::LitStr = meta.value()?.parse()?;
@@ -117,9 +141,48 @@ pub fn take(attributes: &mut Vec<syn::Attribute>) -> syn::Result<Option<Binding>
                 {
                     return Err(meta.error("duplicate body_limit"));
                 }
+            } else if meta.path.is_ident("upload") {
+                if upload
+                    .replace(meta.value()?.parse::<syn::LitStr>()?)
+                    .is_some()
+                {
+                    return Err(meta.error("duplicate upload"));
+                }
+            } else if meta.path.is_ident("max_bytes") {
+                if max_bytes
+                    .replace(meta.value()?.parse::<syn::Expr>()?)
+                    .is_some()
+                {
+                    return Err(meta.error("duplicate max_bytes"));
+                }
+            } else if meta.path.is_ident("accept") {
+                let list: syn::ExprArray = meta.value()?.parse()?;
+                let mut ranges = Vec::new();
+                for element in list.elems {
+                    let syn::Expr::Lit(syn::ExprLit {
+                        lit: syn::Lit::Str(range),
+                        ..
+                    }) = element
+                    else {
+                        return Err(syn::Error::new_spanned(
+                            element,
+                            "accept takes string media types",
+                        ));
+                    };
+                    if !media_range(&range.value()) {
+                        return Err(syn::Error::new_spanned(
+                            &range,
+                            "accept takes type/subtype or type/* media types, in lowercase",
+                        ));
+                    }
+                    ranges.push(range);
+                }
+                if accept.replace(ranges).is_some() {
+                    return Err(meta.error("duplicate accept"));
+                }
             } else {
                 return Err(meta.error(
-                    "supported HTTP options are get, post, put, patch, delete, body, status, and body_limit",
+                    "supported HTTP options are get, post, put, patch, delete, body, status, body_limit, upload, max_bytes, and accept",
                 ));
             }
             Ok(())
@@ -149,10 +212,52 @@ pub fn take(attributes: &mut Vec<syn::Attribute>) -> syn::Result<Option<Binding>
                 "DELETE cannot have a JSON body mapping in this profile",
             ));
         }
-        if matches!(verb, Verb::Put | Verb::Patch) && body.is_none() {
+        if let Some(upload) = &upload {
+            if matches!(verb, Verb::Get | Verb::Delete) {
+                return Err(syn::Error::new_spanned(
+                    upload,
+                    "an upload is sent with POST, PUT or PATCH",
+                ));
+            }
+            if body.is_some() || body_limit.is_some() {
+                return Err(syn::Error::new_spanned(
+                    upload,
+                    "an upload's body is its file: no JSON body mapping or body_limit (use max_bytes)",
+                ));
+            }
+            let Some(limit) = &max_bytes else {
+                return Err(syn::Error::new_spanned(
+                    upload,
+                    "an upload needs max_bytes: the most bytes the server reads",
+                ));
+            };
+            if let syn::Expr::Lit(syn::ExprLit {
+                lit: syn::Lit::Int(value),
+                ..
+            }) = limit
+            {
+                if value.base10_parse::<u64>().ok() == Some(0) {
+                    return Err(syn::Error::new_spanned(
+                        limit,
+                        "max_bytes must be at least one byte",
+                    ));
+                }
+            }
+        } else if let Some(limit) = &max_bytes {
+            return Err(syn::Error::new_spanned(
+                limit,
+                "max_bytes and accept are for an upload: name it with upload = \"…\"",
+            ));
+        } else if let Some(range) = accept.as_ref().and_then(|ranges| ranges.first()) {
+            return Err(syn::Error::new_spanned(
+                range,
+                "max_bytes and accept are for an upload: name it with upload = \"…\"",
+            ));
+        }
+        if matches!(verb, Verb::Put | Verb::Patch) && body.is_none() && upload.is_none() {
             return Err(syn::Error::new_spanned(
                 &attribute,
-                "PUT and PATCH require a JSON body mapping",
+                "PUT and PATCH require a JSON body mapping or an upload",
             ));
         }
         if let Some(limit) = &body_limit {
@@ -183,6 +288,9 @@ pub fn take(attributes: &mut Vec<syn::Attribute>) -> syn::Result<Option<Binding>
             body,
             status,
             body_limit,
+            upload,
+            max_bytes,
+            accept: accept.unwrap_or_default(),
         });
     }
     *attributes = retained;
@@ -233,7 +341,26 @@ impl Binding {
                 ));
             }
         }
+        if let Some(upload) = &self.upload {
+            if names.last() != Some(&upload.value()) {
+                return Err(syn::Error::new_spanned(
+                    upload,
+                    "upload must name the operation's last argument (a splinekit::Upload)",
+                ));
+            }
+            if mapped.contains(&upload.value()) {
+                return Err(syn::Error::new_spanned(
+                    upload,
+                    "the upload argument can't be in the path",
+                ));
+            }
+        }
         Ok(())
+    }
+
+    /// The upload argument's name, when the operation takes one.
+    pub fn upload_argument(&self) -> Option<String> {
+        self.upload.as_ref().map(syn::LitStr::value)
     }
 
     pub fn metadata(&self, runtime: &syn::Path) -> TokenStream {
@@ -256,9 +383,21 @@ impl Binding {
             }
             None => quote!(::core::option::Option::None),
         };
+        let upload = match (&self.upload, &self.max_bytes) {
+            (Some(argument), Some(limit)) => {
+                let accept = &self.accept;
+                let limit = quote_spanned!(syn::spanned::Spanned::span(limit)=> #limit);
+                quote!(::core::option::Option::Some(#runtime::http::contract::UploadBinding {
+                    argument: ::std::string::String::from(#argument),
+                    max_bytes: #limit,
+                    accept: ::std::vec![#(::std::string::String::from(#accept)),*],
+                }))
+            }
+            _ => quote!(::core::option::Option::None),
+        };
         quote!(#runtime::http::contract::HttpBinding {
             method: #method, path: ::std::string::String::from(#path), body: #body, success_status: #status,
-            body_limit: #body_limit,
+            body_limit: #body_limit, upload: #upload,
         })
     }
 }
@@ -339,13 +478,74 @@ pub fn generate(
             #runtime::http::verify_serde::<super::super::#output>()?;
             #runtime::http::verify_serde::<super::super::#error>()?;
         });
-        client_methods.push(quote! {
-            pub async fn #name(&self, #(#fields: super::super::#types),*)
-                -> ::core::result::Result<super::super::#output, #runtime::http::CallError<super::super::#error>>
-            {
-                self.inner.call(#id, super::#name::Input { #(#fields),* }).await
-            }
+        // An upload's argument: sent as the body, set on the input after the
+        // rest is decoded.
+        let upload = method.binding.upload_argument().map(|argument| {
+            fields
+                .iter()
+                .find(|field| field.to_string().trim_start_matches("r#") == argument)
+                .expect("validated upload argument")
+                .clone()
         });
+        client_methods.push(match &upload {
+            Some(file) => quote! {
+                pub async fn #name(&self, #(#fields: super::super::#types),*)
+                    -> ::core::result::Result<super::super::#output, #runtime::http::CallError<super::super::#error>>
+                {
+                    let mut input = super::#name::Input { #(#fields),* };
+                    let upload = ::core::mem::take(&mut input.#file);
+                    self.inner.call_upload(#id, input, upload).await
+                }
+            },
+            None => quote! {
+                pub async fn #name(&self, #(#fields: super::super::#types),*)
+                    -> ::core::result::Result<super::super::#output, #runtime::http::CallError<super::super::#error>>
+                {
+                    self.inner.call(#id, super::#name::Input { #(#fields),* }).await
+                }
+            },
+        });
+        // Decode the request into the input (the upload's body into its
+        // argument), invoke, and respond; an upload that went over its limit
+        // while read answers 413 whatever the handler made of it.
+        let handle = |input: TokenStream,
+                      problem_types: TokenStream,
+                      request: TokenStream,
+                      service: TokenStream| match &upload {
+            Some(file) => quote! {
+                let (mut __splinekit_input, __splinekit_upload, __splinekit_limit) =
+                    match #runtime::http::server::decode_upload::<#input>(#request, &plan).await {
+                        Ok(decoded) => decoded,
+                        Err(error) => return #runtime::http::server::fault_response(error, #problem_types),
+                    };
+                __splinekit_input.#file = __splinekit_upload;
+                let result = #runtime::runtime::invoke(#service, __splinekit_input).await;
+                __splinekit_limit.respond(
+                    #runtime::http::server::respond_call(result, plan.binding.success_status, &*errors, #problem_types),
+                    #problem_types,
+                )
+            },
+            None => quote! {
+                let __splinekit_input = match #runtime::http::server::decode::<#input>(#request, &plan).await {
+                    Ok(input) => input,
+                    Err(error) => return #runtime::http::server::fault_response(error, #problem_types),
+                };
+                let result = #runtime::runtime::invoke(#service, __splinekit_input).await;
+                #runtime::http::server::respond_call(result, plan.binding.success_status, &*errors, #problem_types)
+            },
+        };
+        let shared_route = handle(
+            quote!(super::#name::Input),
+            quote!(__PROBLEM_TYPES),
+            quote!(__splinekit_request),
+            quote!(super::#name::Service::new(service)),
+        );
+        let operation_route = handle(
+            quote!(super::super::#name::Input),
+            quote!(super::__PROBLEM_TYPES),
+            quote!(request),
+            quote!(service),
+        );
         policies.push(quote!(#runtime::http::ErrorPolicy<super::super::#error>));
         let route_method = match method.binding.verb {
             Verb::Get => quote!(#runtime::http::axum::routing::get),
@@ -373,12 +573,7 @@ pub fn generate(
                             Ok(service) => service,
                             Err(error) => return #runtime::http::server::fault_response(error, __PROBLEM_TYPES),
                         };
-                        let __splinekit_input = match #runtime::http::server::decode::<super::#name::Input>(__splinekit_request, &plan).await {
-                            Ok(input) => input,
-                            Err(error) => return #runtime::http::server::fault_response(error, __PROBLEM_TYPES),
-                        };
-                        let result = #runtime::runtime::invoke(super::#name::Service::new(service), __splinekit_input).await;
-                        #runtime::http::server::respond_call(result, plan.binding.success_status, &*errors, __PROBLEM_TYPES)
+                        #shared_route
                     }
                 }
             ));
@@ -409,12 +604,7 @@ pub fn generate(
                             let plan = ::std::sync::Arc::clone(&plan);
                             let errors = ::std::sync::Arc::clone(&errors);
                             async move {
-                                let input = match #runtime::http::server::decode::<super::super::#name::Input>(request, &plan).await {
-                                    Ok(input) => input,
-                                    Err(error) => return #runtime::http::server::fault_response(error, super::__PROBLEM_TYPES),
-                                };
-                                let result = #runtime::runtime::invoke(service, input).await;
-                                #runtime::http::server::respond_call(result, plan.binding.success_status, &*errors, super::__PROBLEM_TYPES)
+                                #operation_route
                             }
                         }
                     )))

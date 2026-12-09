@@ -178,6 +178,7 @@ pub fn expand(attributes: TokenStream, input: TokenStream) -> syn::Result<TokenS
         let mut field_names = Vec::new();
         let mut field_types = Vec::new();
         let mut schema_fields = Vec::new();
+        let mut upload_checks = Vec::new();
         let mut arguments = BTreeSet::new();
         for (index, argument) in sig.inputs.iter().skip(1).enumerate() {
             let syn::FnArg::Typed(argument) = argument else {
@@ -213,18 +214,34 @@ pub fn expand(attributes: TokenStream, input: TokenStream) -> syn::Result<TokenS
             let docs = &argument.attrs;
             // Resolve original argument syntax through an alias in its original
             // module, so generated Input names and relative paths cannot capture it.
-            fields.push(quote! { #(#docs)* pub #field: super::super::#alias });
-            let field_name = unraw(field);
-            let docs = attrs::docs(docs);
-            schema_fields.push(quote! {
-                {
-                    let mut field = __splinekit_cx.field::<super::super::#alias>(
-                        #field_name, #runtime::FieldRules::default(),
-                    )?.expect("operation arguments are not skipped");
-                    field.documentation = ::std::vec![#(::std::string::String::from(#docs)),*];
-                    __splinekit_fields.push(field);
-                }
-            });
+            let upload = http
+                .as_ref()
+                .and_then(crate::http::Binding::upload_argument)
+                .is_some_and(|name| name == unraw(&pattern.ident));
+            if upload {
+                // An upload's bytes are the request body, never JSON: the
+                // argument is left out of the JSON input and its schema.
+                fields.push(quote! { #(#docs)* #[serde(skip)] pub #field: super::super::#alias });
+                upload_checks.push(quote_spanned! {ty.span()=>
+                    #[allow(dead_code)]
+                    fn __splinekit_upload_argument() {
+                        #runtime::__private::assert_upload::<super::super::#alias>();
+                    }
+                });
+            } else {
+                fields.push(quote! { #(#docs)* pub #field: super::super::#alias });
+                let field_name = unraw(field);
+                let docs = attrs::docs(docs);
+                schema_fields.push(quote! {
+                    {
+                        let mut field = __splinekit_cx.field::<super::super::#alias>(
+                            #field_name, #runtime::FieldRules::default(),
+                        )?.expect("operation arguments are not skipped");
+                        field.documentation = ::std::vec![#(::std::string::String::from(#docs)),*];
+                        __splinekit_fields.push(field);
+                    }
+                });
+            }
             field_names.push(field.clone());
             field_types.push(alias);
         }
@@ -282,6 +299,7 @@ pub fn expand(attributes: TokenStream, input: TokenStream) -> syn::Result<TokenS
             pub mod #method_name {
                 use super::__splinekit_runtime;
                 #input_declaration
+                #(#upload_checks)*
 
                 impl #runtime::Schema for Input {
                     fn info() -> #runtime::TypeInfo {

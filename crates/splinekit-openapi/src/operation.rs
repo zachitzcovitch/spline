@@ -40,10 +40,16 @@ pub(crate) fn render(
     {
         operation["summary"] = summary.into();
     }
-    let wire = format!(
-        "Query parameters use URL form encoding. Duplicate or unknown query parameters are rejected. Request bodies are limited to {} bytes.",
-        plan.binding.body_limit()
-    );
+    let wire = match &plan.binding.upload {
+        Some(upload) => format!(
+            "Query parameters use URL form encoding. Duplicate or unknown query parameters are rejected. The request body is one file's bytes, at most {} bytes: a larger declared Content-Length is refused before the body is read.",
+            upload.max_bytes
+        ),
+        None => format!(
+            "Query parameters use URL form encoding. Duplicate or unknown query parameters are rejected. Request bodies are limited to {} bytes.",
+            plan.binding.body_limit()
+        ),
+    };
     operation["description"] = if op.documentation.is_empty() {
         wire
     } else {
@@ -100,6 +106,34 @@ pub(crate) fn render(
         operation["requestBody"] = json!({"required":true,"description":description,
             "content":{"application/json":{"schema":schemas.render(&argument.shape)?}}});
     }
+    if let Some(upload) = &plan.binding.upload {
+        let binary = json!({"schema":{"type":"string","format":"binary"}});
+        let content: Map<String, Value> = if upload.accept.is_empty() {
+            [("application/octet-stream".to_owned(), binary)]
+                .into_iter()
+                .collect()
+        } else {
+            upload
+                .accept
+                .iter()
+                .map(|range| (range.clone(), binary.clone()))
+                .collect()
+        };
+        let description = if upload.accept.is_empty() {
+            format!(
+                "The file's bytes (any media type), at most {} bytes.",
+                upload.max_bytes
+            )
+        } else {
+            format!(
+                "The file's bytes, at most {} bytes, with its Content-Type one of {}.",
+                upload.max_bytes,
+                upload.accept.join(", ")
+            )
+        };
+        operation["requestBody"] =
+            json!({"required":true,"description":description,"content":content});
+    }
     let mut responses = Map::new();
     let success = if plan.binding.success_status == 204 {
         json!({"description":"Success with no response body."})
@@ -120,9 +154,15 @@ pub(crate) fn render(
             json!({"$ref":"#/components/responses/ServiceErrorResponse"})
         }
     };
+    let restricted_types = plan.binding.body.is_some()
+        || plan
+            .binding
+            .upload
+            .as_ref()
+            .is_some_and(|upload| !upload.accept.is_empty());
     for status in [400, 413, 500]
         .into_iter()
-        .chain(plan.binding.body.is_some().then_some(415))
+        .chain(restricted_types.then_some(415))
     {
         responses.insert(status.to_string(), fallback.clone());
     }

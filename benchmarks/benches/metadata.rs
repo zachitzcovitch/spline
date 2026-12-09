@@ -51,6 +51,7 @@ fn http_application(resources: usize) -> splinekit::http::contract::ApplicationD
                     body: None,
                     success_status: 200,
                     body_limit: None,
+                    upload: None,
                 },
             )
             .unwrap();

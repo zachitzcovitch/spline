@@ -76,6 +76,7 @@ fn http(application: ApplicationDescription) -> splinekit_http_contract::Applica
                     body: None,
                     success_status: 200,
                     body_limit: None,
+                    upload: None,
                 },
             )
             .unwrap();

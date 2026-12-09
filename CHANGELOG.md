@@ -7,6 +7,20 @@ release yet; the workspace version is a development version.
 
 ### Added
 
+- HTTP: uploads. `#[http(put = "…", upload = "file", max_bytes = …, accept = [...])]`
+  makes an operation's last argument, a `splinekit::Upload`, its whole request
+  body; the other arguments travel in the path and query. The server refuses a
+  type outside `accept` (415) or a declared length over `max_bytes` (413) before
+  reading the body, and answers 413 when a body goes over while it's read. The
+  handler reads the `Upload` once (`into_stream`, `into_bytes`). Both clients
+  refuse a file they know is over `max_bytes` before sending it. The Rust client
+  sends one from bytes, a file (`Upload::path`) or a stream; the TypeScript
+  client from a `Blob`, a `Uint8Array` or `{ data, contentType }`, with
+  `{ signal, onUploadProgress }` (progress through `XMLHttpRequest`, or the
+  client's `uploadWithProgress`). OpenAPI describes the body as binary under
+  each accepted type. Clients without an upload operation are generated as
+  before. See [uploads](docs/http-binding.md#uploads).
+
 - Schema: the `serde_json` feature describes `serde_json::Value` as any JSON
   value (one recursive definition, `JsonValue` in TypeScript) and
   `serde_json::Map<String, Value>` as an object of them, keys kept as written.
@@ -17,6 +31,14 @@ release yet; the workspace version is a development version.
   at most that many bytes (413 `body_too_large` past it), the binding exposes it as
   `HttpBinding::body_limit()`, and the OpenAPI description states it. Without it
   the limit stays 2 MiB. `HttpBinding` gains the `body_limit` field.
+
+### Changed
+
+- The Rust client's transport sends `http::Request<RequestBody>` (was
+  `http::Request<Bytes>`): `RequestBody::Bytes` for JSON, `RequestBody::Upload`
+  for an upload; a layer that re-sends a request uses `RequestBody::try_clone`.
+  `ReqwestTransport`'s error type is `BoxError` (was `reqwest::Error`).
+  `HttpBinding` gains the `upload` field.
 
 ### Fixed
 

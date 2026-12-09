@@ -154,12 +154,163 @@ fn typed_response(status: StatusCode, body: Vec<u8>, content_type: &'static str)
 
 pub async fn decode<I: DeserializeOwned>(request: Request, plan: &HttpPlan) -> Result<I, Fault> {
     let (mut parts, body) = request.into_parts();
+    let mut values = url_values(&mut parts, plan).await?;
+    let bytes = to_bytes(body, plan.binding.body_limit())
+        .await
+        .map_err(|_| too_large())?;
+    if let Some(argument) = &plan.binding.body {
+        if !json_content_type(
+            parts
+                .headers
+                .get(header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok()),
+        ) {
+            return Err(Fault::new(
+                415,
+                "unsupported_media_type",
+                "expected application/json",
+            ));
+        }
+        let body =
+            serde_json::from_slice(&bytes).map_err(|error| Fault::invalid(error.to_string()))?;
+        values.insert(argument.clone(), body);
+    } else if !bytes.is_empty() {
+        return Err(Fault::invalid(
+            "this operation does not accept a request body",
+        ));
+    }
+    serde_json::from_value(Value::Object(values)).map_err(|error| Fault::invalid(error.to_string()))
+}
+
+fn too_large() -> Fault {
+    Fault::new(
+        413,
+        "body_too_large",
+        "request body exceeds the binding limit",
+    )
+}
+
+/// An upload operation's request: its path and query into the input, its
+/// body as the upload. Refused before any byte of the body is read when its
+/// media type isn't one the operation takes (415) or its declared length is
+/// over the operation's `max_bytes` (413); a body that goes over as it's read
+/// ends the upload's stream with an error, and [`UploadLimit::respond`]
+/// answers 413.
+pub async fn decode_upload<I: DeserializeOwned>(
+    request: Request,
+    plan: &HttpPlan,
+) -> Result<(I, splinekit_runtime::Upload, UploadLimit), Fault> {
+    let Some(binding) = plan.binding.upload.as_ref() else {
+        return Err(Fault::internal());
+    };
+    let (mut parts, body) = request.into_parts();
+    let values = url_values(&mut parts, plan).await?;
+    let content_type = parts
+        .headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned);
+    if !splinekit_http_contract::accepted(&binding.accept, content_type.as_deref()) {
+        return Err(Fault::new(
+            415,
+            "unsupported_media_type",
+            format!("expected one of {}", binding.accept.join(", ")),
+        ));
+    }
+    let length = parts
+        .headers
+        .get(header::CONTENT_LENGTH)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<u64>().ok());
+    if length.is_some_and(|length| length > binding.max_bytes) {
+        return Err(too_large());
+    }
+    let input = serde_json::from_value(Value::Object(values))
+        .map_err(|error| Fault::invalid(error.to_string()))?;
+    let limit = UploadLimit::default();
+    let stream = Limited {
+        inner: body.into_data_stream(),
+        remaining: binding.max_bytes,
+        exceeded: std::sync::Arc::clone(&limit.exceeded),
+    };
+    let mut upload = splinekit_runtime::Upload::stream(length, stream);
+    if let Some(content_type) = content_type {
+        upload = upload.with_content_type(content_type);
+    }
+    Ok((input, upload, limit))
+}
+
+/// Whether an upload went over its operation's limit as it was read.
+#[derive(Clone, Debug, Default)]
+pub struct UploadLimit {
+    exceeded: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl UploadLimit {
+    /// Whether the body went over the limit.
+    pub fn exceeded(&self) -> bool {
+        self.exceeded.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// `response`, or a 413 when the body went over the limit (whatever the
+    /// handler made of its stream's error).
+    pub fn respond(&self, response: Response, problem_types: Option<&str>) -> Response {
+        if self.exceeded() {
+            fault_response(too_large(), problem_types)
+        } else {
+            response
+        }
+    }
+}
+
+/// A body's bytes, ending with an error once more than `remaining` arrive.
+struct Limited {
+    inner: axum::body::BodyDataStream,
+    remaining: u64,
+    exceeded: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl futures_core::Stream for Limited {
+    type Item = Result<bytes::Bytes, axum::BoxError>;
+
+    fn poll_next(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Self::Item>> {
+        use std::task::Poll;
+        if self.exceeded.load(std::sync::atomic::Ordering::SeqCst) {
+            return Poll::Ready(None);
+        }
+        match std::pin::Pin::new(&mut self.inner).poll_next(cx) {
+            Poll::Ready(Some(Ok(chunk))) => {
+                let size = chunk.len() as u64;
+                if size > self.remaining {
+                    self.exceeded
+                        .store(true, std::sync::atomic::Ordering::SeqCst);
+                    return Poll::Ready(Some(Err(
+                        "the upload is over its operation's limit".into()
+                    )));
+                }
+                self.remaining -= size;
+                Poll::Ready(Some(Ok(chunk)))
+            }
+            Poll::Ready(Some(Err(error))) => Poll::Ready(Some(Err(error.into()))),
+            Poll::Ready(None) => Poll::Ready(None),
+            Poll::Pending => Poll::Pending,
+        }
+    }
+}
+
+/// The operation's path and query arguments, as JSON values.
+async fn url_values(
+    parts: &mut axum::http::request::Parts,
+    plan: &HttpPlan,
+) -> Result<Map<String, Value>, Fault> {
     let mut values = Map::new();
     if !plan.path_parameters.is_empty() {
-        let Path(parameters) =
-            Path::<BTreeMap<String, String>>::from_request_parts(&mut parts, &())
-                .await
-                .map_err(|error| Fault::invalid(error.to_string()))?;
+        let Path(parameters) = Path::<BTreeMap<String, String>>::from_request_parts(parts, &())
+            .await
+            .map_err(|error| Fault::invalid(error.to_string()))?;
         for parameter in &plan.path_parameters {
             let value = parameters
                 .get(&parameter.name)
@@ -193,37 +344,7 @@ pub async fn decode<I: DeserializeOwned>(request: Request, plan: &HttpPlan) -> R
             )));
         }
     }
-    let bytes = to_bytes(body, plan.binding.body_limit())
-        .await
-        .map_err(|_| {
-            Fault::new(
-                413,
-                "body_too_large",
-                "request body exceeds the binding limit",
-            )
-        })?;
-    if let Some(argument) = &plan.binding.body {
-        if !json_content_type(
-            parts
-                .headers
-                .get(header::CONTENT_TYPE)
-                .and_then(|v| v.to_str().ok()),
-        ) {
-            return Err(Fault::new(
-                415,
-                "unsupported_media_type",
-                "expected application/json",
-            ));
-        }
-        let body =
-            serde_json::from_slice(&bytes).map_err(|error| Fault::invalid(error.to_string()))?;
-        values.insert(argument.clone(), body);
-    } else if !bytes.is_empty() {
-        return Err(Fault::invalid(
-            "this operation does not accept a request body",
-        ));
-    }
-    serde_json::from_value(Value::Object(values)).map_err(|error| Fault::invalid(error.to_string()))
+    Ok(values)
 }
 
 fn parse_scalar(value: &str, scalar: Scalar) -> Result<Value, Fault> {

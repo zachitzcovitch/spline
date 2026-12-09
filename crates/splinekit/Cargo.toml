@@ -13,7 +13,9 @@ default = []
 # HTTP binding: the generated client (`http-client`, builds for wasm32), the
 # Axum router (`http-server`), or both (`http`).
 http = ["http-client", "http-server"]
-http-client = ["dep:splinekit-http", "splinekit-http/client"]
+http-client = ["dep:splinekit-http", "splinekit-http/client", "fs"]
+# `Upload::path` (on with the HTTP client; native targets only).
+fs = ["splinekit-runtime/fs"]
 http-server = ["dep:splinekit-http", "splinekit-http/server"]
 uuid = ["splinekit-schema/uuid"]
 chrono = ["splinekit-schema/chrono"]
@@ -31,5 +33,7 @@ splinekit-http = { workspace = true, optional = true }
 
 [dev-dependencies]
 serde_json.workspace = true
+bytes.workspace = true
+futures-util.workspace = true
 trybuild.workspace = true
 tokio.workspace = true

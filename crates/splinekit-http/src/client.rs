@@ -13,7 +13,7 @@ use splinekit_http_contract::{
 };
 use splinekit_schema::{Graph, Shape};
 
-use crate::transport::{erase, Erased, ReqwestTransport, Transport};
+use crate::transport::{erase, Erased, RequestBody, ReqwestTransport, Transport};
 use crate::{json_content_type, response, BuildError, CallError, Fault, ResponsePolicy};
 
 const PATH_COMPONENT: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMERIC
@@ -172,6 +172,77 @@ impl Client {
         operation: &str,
         input: I,
     ) -> Result<O, CallError<E>> {
+        let (call, mut request, values) = self.prepare(operation, input)?;
+        let body = match &call.http.binding.body {
+            Some(body) => {
+                let value = values
+                    .get(body)
+                    .ok_or_else(|| CallError::Encode("missing body argument".into()))?;
+                request = request.header(header::CONTENT_TYPE, "application/json");
+                Bytes::from(
+                    serde_json::to_vec(value)
+                        .map_err(|error| CallError::Encode(error.to_string()))?,
+                )
+            }
+            None => Bytes::new(),
+        };
+        let request = request
+            .body(RequestBody::Bytes(body))
+            .map_err(|error| CallError::Encode(error.to_string()))?;
+        self.receive(call, request).await
+    }
+
+    /// Call an upload operation: `input`'s other arguments in the path and
+    /// query, `upload` as the body (with its media type, or
+    /// `application/octet-stream`).
+    pub async fn call_upload<I: Serialize, O: DeserializeOwned, E: DeserializeOwned>(
+        &self,
+        operation: &str,
+        input: I,
+        upload: splinekit_runtime::Upload,
+    ) -> Result<O, CallError<E>> {
+        let (call, request, _) = self.prepare(operation, input)?;
+        let Some(binding) = &call.http.binding.upload else {
+            return Err(CallError::Encode("this operation takes no upload".into()));
+        };
+        // A file known to be over the operation's limit isn't sent: the
+        // server would refuse it, maybe while it's still being sent.
+        let length = upload
+            .known_length()
+            .await
+            .map_err(|error| CallError::Encode(format!("the upload can't be read: {error}")))?;
+        if let Some(length) = length.filter(|length| *length > binding.max_bytes) {
+            return Err(CallError::Encode(format!(
+                "the upload is {length} bytes; this operation takes at most {}",
+                binding.max_bytes
+            )));
+        }
+        let content_type = upload
+            .content_type()
+            .unwrap_or("application/octet-stream")
+            .to_owned();
+        let request = request
+            .header(header::CONTENT_TYPE, content_type)
+            .body(RequestBody::Upload(upload))
+            .map_err(|error| CallError::Encode(error.to_string()))?;
+        self.receive(call, request).await
+    }
+
+    /// The operation's plan, a request with its method, URL and `Accept`, and
+    /// the input's JSON values.
+    #[allow(clippy::type_complexity)]
+    fn prepare<I: Serialize, E>(
+        &self,
+        operation: &str,
+        input: I,
+    ) -> Result<
+        (
+            &CallPlan,
+            http::request::Builder,
+            serde_json::Map<String, Value>,
+        ),
+        CallError<E>,
+    > {
         let call = self
             .plans
             .get(operation)
@@ -179,9 +250,9 @@ impl Client {
         let plan = &call.http;
         let value =
             serde_json::to_value(input).map_err(|error| CallError::Encode(error.to_string()))?;
-        let values = value
-            .as_object()
-            .ok_or_else(|| CallError::Encode("expected a named input object".into()))?;
+        let Value::Object(values) = value else {
+            return Err(CallError::Encode("expected a named input object".into()));
+        };
         let mut path = plan.binding.path.clone();
         for parameter in &plan.path_parameters {
             let value = values
@@ -217,26 +288,20 @@ impl Client {
             HttpMethod::Patch => http::Method::PATCH,
             HttpMethod::Delete => http::Method::DELETE,
         };
-        let mut request = http::Request::builder()
+        let request = http::Request::builder()
             .method(method)
             .uri(url.as_str())
             .header(header::ACCEPT, "application/json");
-        let body = match &plan.binding.body {
-            Some(body) => {
-                let value = values
-                    .get(body)
-                    .ok_or_else(|| CallError::Encode("missing body argument".into()))?;
-                request = request.header(header::CONTENT_TYPE, "application/json");
-                Bytes::from(
-                    serde_json::to_vec(value)
-                        .map_err(|error| CallError::Encode(error.to_string()))?,
-                )
-            }
-            None => Bytes::new(),
-        };
-        let request = request
-            .body(body)
-            .map_err(|error| CallError::Encode(error.to_string()))?;
+        Ok((call, request, values))
+    }
+
+    /// Send `request` and read its response as `call`'s output or error.
+    async fn receive<O: DeserializeOwned, E: DeserializeOwned>(
+        &self,
+        call: &CallPlan,
+        request: crate::transport::HttpRequest,
+    ) -> Result<O, CallError<E>> {
+        let plan = &call.http;
         let response = self
             .transport
             .send(request)

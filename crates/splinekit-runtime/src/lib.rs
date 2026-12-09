@@ -11,6 +11,9 @@ use std::sync::Arc;
 pub use tower;
 pub use tower::BoxError;
 
+mod upload;
+pub use upload::{ByteStream, Upload};
+
 pub type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send + 'static>>;
 
 /// A generated resource/application definition, independent of its adapters.

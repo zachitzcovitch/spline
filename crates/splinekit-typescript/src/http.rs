@@ -58,8 +58,24 @@ impl Typescript {
             .filter(|(_, plan)| plan.binding.success_status == 204)
             .map(|(id, _)| id.clone())
             .collect();
-        let mut artifact =
-            self.export_resources(schemas, resources, documentation, name, &void_outputs)?;
+        let uploads: BTreeMap<String, String> = plans
+            .iter()
+            .filter_map(|(id, plan)| {
+                plan.binding
+                    .upload
+                    .as_ref()
+                    .map(|upload| (id.clone(), upload.argument.clone()))
+            })
+            .collect();
+        let mut artifact = self.export_resources(
+            schemas,
+            resources,
+            documentation,
+            name,
+            &void_outputs,
+            &uploads,
+        )?;
+        let has_uploads = !uploads.is_empty();
         let occupied: BTreeSet<_> = artifact.symbols.values().cloned().collect();
         for symbol in [
             format!("{name}HttpFailure"),
@@ -69,6 +85,9 @@ impl Typescript {
             format!("{name}Client"),
             "__SplinekitWire".into(),
             "__SplinekitPlan".into(),
+            "__SplinekitUpload".into(),
+            "__SplinekitUploadOptions".into(),
+            "__SplinekitXhr".into(),
         ] {
             if occupied.contains(&symbol) {
                 return Err(Error::SymbolCollision(symbol));
@@ -147,7 +166,27 @@ impl Typescript {
                     })
                     .collect::<Vec<_>>()
                     .join(", ");
-                let parameters = contract::parameters(operation, &artifact.symbols)?;
+                let mut parameters = contract::parameters(operation, &artifact.symbols)?;
+                // An upload's file, and its controls, follow the JSON arguments.
+                let upload = plan
+                    .binding
+                    .upload
+                    .as_ref()
+                    .map(|upload| contract::upload_parameter(operation, &upload.argument));
+                if let Some(file) = &upload {
+                    parameters = contract::with_upload(parameters, file, name);
+                }
+                let send = match &upload {
+                    Some(file) => format!(", {file}, options"),
+                    None => String::new(),
+                };
+                // Plans say whether their body is a file only in a client
+                // that has uploads.
+                let upload_plan = match (&plan.binding.upload, has_uploads) {
+                    (Some(upload), _) => format!(" upload: {},", upload.max_bytes),
+                    (None, true) => " upload: null,".to_owned(),
+                    (None, false) => String::new(),
+                };
                 let fields = operation
                     .arguments
                     .iter()
@@ -162,7 +201,7 @@ impl Typescript {
                     })
                     .collect::<Vec<_>>()
                     .join(", ");
-                writeln!(methods, "{indent}[{}]: ({parameters}) => call<{}, {}>({{\n{indent}  method: {method:?}, path: {}, body: {body}, status: {}, paths: [{paths}], queries: [{queries}],\n{indent}  input: {}, output: {}, errors: [{errors}],\n{indent}}}, {{ {fields} }}),",
+                writeln!(methods, "{indent}[{}]: ({parameters}) => call<{}, {}>({{\n{indent}  method: {method:?}, path: {}, body: {body},{upload_plan} status: {}, paths: [{paths}], queries: [{queries}],\n{indent}  input: {}, output: {}, errors: [{errors}],\n{indent}}}, {{ {fields} }}{send}),",
                 render::string(&crate::names::camel(&operation.name)), contract::output(operation, &artifact.symbols, &void_outputs)?, render::shape(&operation.error, &artifact.symbols, 1)?,
                 render::string(&plan.binding.path), plan.binding.success_status,
                 wire(&operation.input), wire(&operation.output),
@@ -173,9 +212,12 @@ impl Typescript {
             }
         }
         let problem_types = problem_types.map_or_else(|| "null".to_owned(), render::string);
-        let template = include_str!("http-runtime.ts")
-            .replace("__PREFIX__", name)
-            .replace("__PROBLEM_TYPES__", &problem_types);
+        let template = uploads_only(
+            &include_str!("http-runtime.ts")
+                .replace("__PREFIX__", name)
+                .replace("__PROBLEM_TYPES__", &problem_types),
+            has_uploads,
+        );
         let (prefix, rest) = template.split_once("/*__DEFINITIONS__*/").unwrap();
         let (middle, suffix) = rest.split_once("/*__METHODS__*/").unwrap();
         let runtime = format!("{prefix}{definitions}{middle}{methods}{suffix}");
@@ -183,6 +225,32 @@ impl Typescript {
         artifact.source.push_str(&runtime);
         Ok(artifact)
     }
+}
+
+/// The runtime with its `// @upload {` sections kept only for a client with
+/// uploads, and their `// @upload } else {` alternatives only for one
+/// without (the marker lines go either way), so a client without uploads is
+/// what it was before they existed.
+fn uploads_only(template: &str, has_uploads: bool) -> String {
+    #[derive(PartialEq)]
+    enum Section {
+        Shared,
+        Uploads,
+        Otherwise,
+    }
+    let mut kept = String::with_capacity(template.len());
+    let mut section = Section::Shared;
+    for line in template.split_inclusive('\n') {
+        match line.trim() {
+            "// @upload {" => section = Section::Uploads,
+            "// @upload } else {" => section = Section::Otherwise,
+            "// @upload }" => section = Section::Shared,
+            _ if section == Section::Uploads && !has_uploads => {}
+            _ if section == Section::Otherwise && has_uploads => {}
+            _ => kept.push_str(line),
+        }
+    }
+    kept
 }
 
 fn wire(shape: &Shape) -> String {

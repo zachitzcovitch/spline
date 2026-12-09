@@ -11,9 +11,9 @@ description = "HTTP/JSON binding runtime for Splinekit, using Axum and reqwest"
 [features]
 default = ["client", "server"]
 # The reqwest client; with only this feature the crate builds for wasm32.
-client = ["dep:reqwest", "dep:bytes", "dep:tower"]
+client = ["dep:reqwest", "dep:tower", "splinekit-runtime/fs"]
 # The Axum server.
-server = ["dep:axum"]
+server = ["dep:axum", "dep:futures-core"]
 
 [dependencies]
 splinekit-contract.workspace = true
@@ -26,10 +26,15 @@ serde_json.workspace = true
 axum = { workspace = true, optional = true }
 reqwest = { workspace = true, optional = true }
 http.workspace = true
-bytes = { workspace = true, optional = true }
+bytes.workspace = true
+futures-core = { workspace = true, optional = true }
 tower = { workspace = true, optional = true }
 percent-encoding.workspace = true
 url.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# Uploads streamed from disk or a stream (wasm32 sends bytes).
+reqwest = { workspace = true, optional = true, features = ["stream"] }
 
 [dev-dependencies]
 tokio.workspace = true

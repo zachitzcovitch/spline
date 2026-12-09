@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
 use splinekit_contract::{
@@ -25,6 +25,7 @@ impl Typescript {
             contract.documentation(),
             name,
             &BTreeSet::new(),
+            &BTreeMap::new(),
         )
     }
 
@@ -41,9 +42,12 @@ impl Typescript {
             application.documentation(),
             name,
             &BTreeSet::new(),
+            &BTreeMap::new(),
         )
     }
 
+    /// `uploads`: each upload operation's id and its upload argument (a file
+    /// sent as the body, after the JSON arguments).
     pub(crate) fn export_resources(
         &self,
         schemas: &Graph,
@@ -51,11 +55,14 @@ impl Typescript {
         documentation: &str,
         name: &str,
         void_outputs: &BTreeSet<String>,
+        uploads: &BTreeMap<String, String>,
     ) -> Result<Artifact, Error> {
         validate::symbol(name)?;
         let calls = format!("{name}Calls");
         let operations = format!("{name}Operations");
         let result = format!("{name}Result");
+        let upload = format!("{name}Upload");
+        let upload_options = format!("{name}UploadOptions");
         let mut selected = BTreeSet::new();
         for operation in resources.iter().flat_map(|(_, r)| r.operations().values()) {
             select(input_shape(operation, schemas)?, schemas, &mut selected)?;
@@ -72,6 +79,8 @@ impl Typescript {
             &calls,
             &operations,
             &result,
+            &upload,
+            &upload_options,
             "Promise",
             "Failure",
             "ErrorContext",
@@ -104,6 +113,9 @@ impl Typescript {
         }
         artifact.source.push_str("};\n\n");
         writeln!(artifact.source, "export type {result}<Value, ApplicationError, Failure = never, ErrorContext = unknown> =\n  | {{ ok: true; value: Value }}\n  | {{ ok: false; error: ({{ kind: \"application\"; value: ApplicationError }} & ErrorContext) | Failure }};\n").unwrap();
+        if !uploads.is_empty() {
+            writeln!(artifact.source, "/** A file to upload: a Blob (a browser File, Node's `fs.openAsBlob`), bytes, or\n *  either with its media type (otherwise the Blob's type, or application/octet-stream). */\nexport type {upload} = Blob | Uint8Array | {{ data: Blob | Uint8Array; contentType?: string }};\n\n/** An upload call's controls: `signal` cancels it; `onUploadProgress` follows the\n *  bytes sent (in a browser, through XMLHttpRequest). */\nexport type {upload_options} = {{\n  signal?: AbortSignal;\n  onUploadProgress?: (progress: {{ loaded: number; total: number }}) => void;\n}};\n").unwrap();
+        }
         artifact.source.push_str("/** Typed call signatures; a binding supplies execution, any extra Failure union,\n *  and what it adds to an application error (ErrorContext). */\n");
         writeln!(
             artifact.source,
@@ -131,7 +143,11 @@ impl Typescript {
                 artifact
                     .source
                     .push_str(&render::docs(&operation.documentation, depth));
-                let parameters = parameters(operation, &artifact.symbols)?;
+                let mut parameters = parameters(operation, &artifact.symbols)?;
+                if let Some(argument) = uploads.get(&operation.id) {
+                    parameters =
+                        with_upload(parameters, &upload_parameter(operation, argument), name);
+                }
                 writeln!(
                     artifact.source,
                     "{indent}{}({parameters}): Promise<{result}<{}, {}, Failure, ErrorContext>>;",
@@ -226,6 +242,34 @@ pub(crate) fn parameters(
         })
         .collect::<Result<Vec<_>, _>>()
         .map(|parameters| parameters.join(", "))
+}
+
+/// An upload operation's parameter for its file: the argument's name in
+/// camelCase, or `file` when that's taken or isn't a usable name.
+pub(crate) fn upload_parameter(
+    operation: &splinekit_contract::Operation,
+    argument: &str,
+) -> String {
+    let taken = parameter_names(operation);
+    let name = crate::names::camel(argument);
+    if validate::symbol(&name).is_ok() && name != "options" && !taken.contains(&name) {
+        return name;
+    }
+    let mut fallback = String::from("file");
+    while taken.contains(&fallback) {
+        fallback.push('_');
+    }
+    fallback
+}
+
+/// `parameters` followed by the file and the upload's controls.
+pub(crate) fn with_upload(parameters: String, file: &str, name: &str) -> String {
+    let rest = format!("{file}: {name}Upload, options?: {name}UploadOptions");
+    if parameters.is_empty() {
+        rest
+    } else {
+        format!("{parameters}, {rest}")
+    }
 }
 
 pub(crate) fn output(

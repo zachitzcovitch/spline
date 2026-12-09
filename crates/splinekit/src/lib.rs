@@ -11,6 +11,7 @@ pub use patch::Patch;
 pub use splinekit_contract as contract;
 pub use splinekit_macros::{api, contract, Schema};
 pub use splinekit_runtime as runtime;
+pub use splinekit_runtime::Upload;
 pub use splinekit_schema::*;
 
 #[cfg(any(feature = "http-client", feature = "http-server"))]
@@ -26,6 +27,15 @@ pub mod __private {
     pub const HTTP_ENABLED: bool = cfg!(any(feature = "http-client", feature = "http-server"));
 
     pub fn assert_input<T: serde::de::DeserializeOwned + Send>() {}
+
+    /// An `upload = "…"` argument's type.
+    #[diagnostic::on_unimplemented(
+        message = "an upload argument must be a `splinekit::Upload`, not `{Self}`",
+        label = "not a `splinekit::Upload`"
+    )]
+    pub trait IsUpload {}
+    impl IsUpload for splinekit_runtime::Upload {}
+    pub fn assert_upload<T: IsUpload>() {}
     pub fn assert_output<T: serde::Serialize + Send>() {}
 
     #[cfg(any(feature = "http-client", feature = "http-server"))]
