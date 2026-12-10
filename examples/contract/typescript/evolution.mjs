@@ -27,7 +27,10 @@ assert.equal(created.value.profile.displayName, "Created by v1");
 assert.equal(created.value.counters.tags, 0);
 assert.equal(created.value.state, "inactive");
 
-assert.deepEqual(await client.get("existing-error"), {
+const existing = await client.get("existing-error");
+assert.ok(existing.error.headers instanceof Headers);
+delete existing.error.headers;
+assert.deepEqual(existing, {
   ok: false, error: { kind: "application", status: 404, value: { code: "missing", details: { message: "missing" } } },
 });
 assert.equal((await strict.get("existing-error")).error.kind, "protocol");

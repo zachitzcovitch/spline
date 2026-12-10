@@ -167,7 +167,10 @@ Exporting an HTTP application named `Blog` supplies:
 - `BlogResult<Value, ApplicationError, Failure = never, ErrorContext = unknown>`,
   the discriminated result.
 - `BlogHttpOptions` and `BlogHttpFailure`, the common HTTP configuration/failures,
-  and `BlogHttpErrorContext`, the `status` an application error was answered with.
+  and `BlogHttpErrorContext`, the `status` an application error was answered with
+  and the response's `headers`. Every failure that came with a response (`http`,
+  `framework`, `protocol`) carries its `headers` too, so a caller can read a
+  request id or a `Retry-After`; `transport` and `encode` failures have none.
 - `BlogOperations`, keyed by stable logical operation IDs, with input/output/error
   types available to tooling.
 

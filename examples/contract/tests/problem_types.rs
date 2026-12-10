@@ -307,6 +307,12 @@ async fn the_typescript_client_accepts_only_the_services_problem_types() {
 import { createOrdersClient } from "./orders.ts";
 
 const BASE = "https://example.test/errors";
+// A failure that came with a response carries its headers; compare the rest.
+const bare = (result) => {
+  assert.ok(result.error.headers instanceof Headers);
+  const { headers: _headers, ...error } = result.error;
+  return { ok: result.ok, error };
+};
 const answering = (body, status) => createOrdersClient("http://127.0.0.1:9", {
   fetch: async () => new Response(JSON.stringify(body), {
     status, headers: { "content-type": "application/problem+json" },
@@ -314,11 +320,11 @@ const answering = (body, status) => createOrdersClient("http://127.0.0.1:9", {
 });
 
 assert.deepEqual(
-  await answering({ type: `${BASE}/order-missing`, status: 404, code: "order_missing" }, 404).get(1),
+  bare(await answering({ type: `${BASE}/order-missing`, status: 404, code: "order_missing" }, 404).get(1)),
   { ok: false, error: { kind: "application", status: 404, value: { code: "order_missing" } } },
 );
 assert.deepEqual(
-  await answering({ type: `${BASE}/access-denied`, status: 403, code: "access_denied", detail: "no" }, 403).get(1),
+  bare(await answering({ type: `${BASE}/access-denied`, status: 403, code: "access_denied", detail: "no" }, 403).get(1)),
   { ok: false, error: { kind: "framework", status: 403, code: "access_denied", detail: "no" } },
 );
 for (const body of [
@@ -326,7 +332,7 @@ for (const body of [
   { type: "about:blank", status: 502, code: "bad_gateway" },
   { type: `${BASE}/order-missing`, status: 502, code: "bad_gateway" },
 ]) {
-  assert.deepEqual(await answering(body, 502).get(1), { ok: false, error: { kind: "http", status: 502 } },
+  assert.deepEqual(bare(await answering(body, 502).get(1)), { ok: false, error: { kind: "http", status: 502 } },
     `${JSON.stringify(body)} passed as the service's answer`);
 }
 "#,

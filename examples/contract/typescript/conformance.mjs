@@ -2,6 +2,15 @@ import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
 import { createUsersClient } from "./generated.ts";
 
+// A failure that came with a response carries its headers (a request id, a
+// Retry-After); compare the rest as plain data.
+const bare = (result) => {
+  if (result.ok || result.error.headers === undefined) return result;
+  assert.ok(result.error.headers instanceof Headers, "a response failure's headers are Headers");
+  const { headers: _headers, ...error } = result.error;
+  return { ok: false, error };
+};
+
 const base = process.argv[2];
 const { createEchoClient } = await import(pathToFileURL(process.argv[3]).href);
 const client = createUsersClient(base);
@@ -27,7 +36,7 @@ assert.equal((await client.update(id, { typo: true })).error.kind, "encode");
 assert.deepEqual(await client.delete(id), { ok: true, value: undefined });
 assert.equal((await client.get(id)).error.kind, "application");
 assert.equal((await client.delete(id)).error.kind, "application");
-assert.deepEqual(await client.get("missing"), {
+assert.deepEqual(bare(await client.get("missing")), {
   ok: false, error: { kind: "application", status: 404, value: { code: "not_found" } },
 });
 const invalid = await client.create({ displayName: " " });
@@ -110,7 +119,7 @@ assert.deepEqual(sentWith, ["text/plain"]);
 assert.deepEqual(await echo.health(), { ok: true, value: null });
 assert.deepEqual(await echo.noContent(), { ok: true, value: undefined });
 assert.deepEqual(await echo.command(false), { ok: true, value: undefined });
-assert.deepEqual(await echo.command(true), { ok: false, error: { kind: "application", status: 400, value: { code: "rejected" } } });
+assert.deepEqual(bare(await echo.command(true)), { ok: false, error: { kind: "application", status: 400, value: { code: "rejected" } } });
 const value = "slash/space ?#%ü";
 const note = "query &+?/ü";
 assert.deepEqual(await echo.inspect(value, -7, true, note), { ok: true, value: { value, count: -7, flag: true, note } });
@@ -228,19 +237,30 @@ for (const [body, status] of [
   [{ status: 500, code: "bad" }, 400],
   [{ status: 400 }, 400],
 ]) {
-  assert.deepEqual(await mock(JSON.stringify(body), status).get("x"), { ok: false, error: { kind: "http", status } });
+  assert.deepEqual(bare(await mock(JSON.stringify(body), status).get("x")), { ok: false, error: { kind: "http", status } });
 }
 const unavailable = mock("proxy error", 503, { "content-type": "text/html" });
-assert.deepEqual(await unavailable.get("x"), { ok: false, error: { kind: "http", status: 503 } });
+assert.deepEqual(bare(await unavailable.get("x")), { ok: false, error: { kind: "http", status: 503 } });
 const framework = mock(JSON.stringify({ status: 401, code: "unauthorized", detail: "token required" }),
   401, { "content-type": "application/problem+json" });
-assert.deepEqual(await framework.get("x"), {
+assert.deepEqual(bare(await framework.get("x")), {
   ok: false, error: { kind: "framework", status: 401, code: "unauthorized", detail: "token required" },
 });
 // An undeclared code is a fault with that code; `detail` is optional.
-assert.deepEqual(await mock(JSON.stringify({ status: 400, code: "bad" }), 400).get("x"), {
+assert.deepEqual(bare(await mock(JSON.stringify({ status: 400, code: "bad" }), 400).get("x")), {
   ok: false, error: { kind: "framework", status: 400, code: "bad" },
 });
+// Each failure that came with a response keeps its headers.
+const traced = { "x-request-id": "req-7" };
+for (const [result, kind] of [
+  [await mock(JSON.stringify({ status: 404, code: "not_found" }), 404, { "content-type": "application/problem+json", ...traced }).get("x"), "application"],
+  [await mock(JSON.stringify({ status: 401, code: "unauthorized" }), 401, { "content-type": "application/problem+json", ...traced }).get("x"), "framework"],
+  [await mock("proxy error", 502, { "content-type": "text/html", ...traced }).get("x"), "http"],
+  [await mock("{", 200, traced).get("x"), "protocol"],
+]) {
+  assert.equal(result.error.kind, kind);
+  assert.equal(result.error.headers.get("x-request-id"), "req-7", `${kind} keeps its response's headers`);
+}
 const transport = createUsersClient(base, { fetch: async () => { throw new TypeError("network unavailable"); } });
 assert.equal((await transport.get("x")).error.kind, "transport");
 

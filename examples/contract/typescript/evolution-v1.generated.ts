@@ -76,10 +76,12 @@ export type EvolutionV1Calls<Failure = never, ErrorContext = unknown> = {
 };
 
 export type EvolutionV1HttpFailure =
-  | { kind: "transport" | "protocol" | "encode"; message: string }
-  | { kind: "http"; status: number }
+  | { kind: "transport" | "encode"; message: string }
+  /** A response the client can't read as the contract says, with its headers. */
+  | { kind: "protocol"; message: string; headers: globalThis.Headers }
+  | { kind: "http"; status: number; headers: globalThis.Headers }
   /** A problem-details fault from the service: branch on `code`; `detail` is developer text, not for end users. */
-  | { kind: "framework"; status: number; code: string; detail?: string };
+  | { kind: "framework"; status: number; code: string; detail?: string; headers: globalThis.Headers };
 
 export type EvolutionV1HttpOptions = {
   fetch?: typeof globalThis.fetch;
@@ -88,8 +90,9 @@ export type EvolutionV1HttpOptions = {
   responsePolicy?: "compatible" | "strict";
 };
 
-/** What an application error carries besides its value: the HTTP status it was answered with. */
-export type EvolutionV1HttpErrorContext = { status: number };
+/** What an application error carries besides its value: the HTTP status it was answered with,
+ *  and the response's headers (a request id, a `Retry-After`). */
+export type EvolutionV1HttpErrorContext = { status: number; headers: globalThis.Headers };
 
 export type EvolutionV1Client = EvolutionV1Calls<EvolutionV1HttpFailure, EvolutionV1HttpErrorContext>;
 
@@ -349,23 +352,23 @@ export function createEvolutionV1Client(
     const success = response.status === plan.status;
     if (success && response.status === 204) {
       if (response.headers.has("content-length") || response.headers.has("transfer-encoding")) {
-        return { ok: false, error: { kind: "protocol", message: "invalid 204 response headers" } };
+        return { ok: false, error: { kind: "protocol", message: "invalid 204 response headers", headers: response.headers } };
       }
       let text: string;
       try { text = await response.text(); }
       catch (error) { return { ok: false, error: { kind: "transport", message: message(error) } }; }
       return text.length === 0
         ? { ok: true, value: undefined as O }
-        : { ok: false, error: { kind: "protocol", message: "204 response must have an empty body" } };
+        : { ok: false, error: { kind: "protocol", message: "204 response must have an empty body", headers: response.headers } };
     }
     if (success && !jsonType(response)) {
-      return { ok: false, error: { kind: "protocol", message: "invalid success response headers" } };
+      return { ok: false, error: { kind: "protocol", message: "invalid success response headers", headers: response.headers } };
     }
     if (!success && response.status < 400) {
-      return { ok: false, error: { kind: "protocol", message: `unexpected success/redirect status ${response.status}` } };
+      return { ok: false, error: { kind: "protocol", message: `unexpected success/redirect status ${response.status}`, headers: response.headers } };
     }
     if (!success && !jsonType(response)) {
-      return { ok: false, error: { kind: "http", status: response.status } };
+      return { ok: false, error: { kind: "http", status: response.status, headers: response.headers } };
     }
     let text: string;
     try { text = await response.text(); }
@@ -374,21 +377,21 @@ export function createEvolutionV1Client(
     try { value = globalThis.JSON.parse(text); }
     catch (error) {
       return success
-        ? { ok: false, error: { kind: "protocol", message: message(error) } }
-        : { ok: false, error: { kind: "http", status: response.status } };
+        ? { ok: false, error: { kind: "protocol", message: message(error), headers: response.headers } }
+        : { ok: false, error: { kind: "http", status: response.status, headers: response.headers } };
     }
     if (success) {
       const decoded = project(value, plan.output);
       return decoded !== undefined
         ? { ok: true, value: decoded as O }
-        : { ok: false, error: { kind: "protocol", message: "response does not match the output schema" } };
+        : { ok: false, error: { kind: "protocol", message: "response does not match the output schema", headers: response.headers } };
     }
     // Problem details carrying this status and a code (and the service's own
     // `type` for that code, when it declares problem types); anything else (a
     // proxy's page, a gateway's JSON) is an unrecognized HTTP failure.
     if (!object(value) || value.status !== response.status || typeof value.code !== "string"
         || (problemTypes !== null && value.type !== `${problemTypes}/${value.code.replace(/_/g, "-")}`)) {
-      return { ok: false, error: { kind: "http", status: response.status } };
+      return { ok: false, error: { kind: "http", status: response.status, headers: response.headers } };
     }
     const code = value.code;
     // A code the operation declares at this status is an application error
@@ -400,14 +403,14 @@ export function createEvolutionV1Client(
         .filter(([name]) => !["type", "title", "status", "detail", "instance"].includes(name)));
       const decoded = project(fields, declared[2]);
       return decoded !== undefined
-        ? { ok: false, error: { kind: "application", status: response.status, value: decoded as E } }
-        : { ok: false, error: { kind: "protocol", message: "application error does not match its declared schema" } };
+        ? { ok: false, error: { kind: "application", status: response.status, headers: response.headers, value: decoded as E } }
+        : { ok: false, error: { kind: "protocol", message: "application error does not match its declared schema", headers: response.headers } };
     }
     return {
       ok: false,
       error: typeof value.detail === "string"
-        ? { kind: "framework", status: response.status, code, detail: value.detail }
-        : { kind: "framework", status: response.status, code },
+        ? { kind: "framework", status: response.status, code, detail: value.detail, headers: response.headers }
+        : { kind: "framework", status: response.status, code, headers: response.headers },
     };
   };
   return {

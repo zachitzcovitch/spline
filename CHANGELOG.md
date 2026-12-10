@@ -7,6 +7,12 @@ release yet; the workspace version is a development version.
 
 ### Added
 
+- TypeScript: every failure that came with a response carries its `headers`:
+  `http`, `framework` and `protocol` failures, and an application error's
+  context (`{ status, headers }`). A caller can read the service's request id
+  or `Retry-After` without wrapping `fetch`. `transport` and `encode`
+  failures, which have no response, are unchanged.
+
 - HTTP: uploads. `#[http(put = "…", upload = "file", max_bytes = …, accept = [...])]`
   makes an operation's last argument, a `splinekit::Upload`, its whole request
   body; the other arguments travel in the path and query. The server refuses a
