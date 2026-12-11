@@ -84,32 +84,66 @@ impl fmt::Display for BuildError {
 }
 impl std::error::Error for BuildError {}
 
+/// A failed call. Each failure that came with a response keeps its
+/// `headers` (a request id, a `Retry-After`), boxed so the error stays
+/// small; [`CallError::headers`] reads them whatever the kind.
 #[cfg(feature = "client")]
 #[derive(Debug)]
 pub enum CallError<E> {
-    Application(E),
-    Framework(Fault),
+    /// The operation refused, with one of its declared errors.
+    Application {
+        error: E,
+        headers: Box<http::HeaderMap>,
+    },
+    /// A problem-details fault from the service: branch on `code`; `detail`
+    /// is developer text, not for end users.
+    Framework {
+        fault: Fault,
+        headers: Box<http::HeaderMap>,
+    },
+    /// An answer that isn't the service's problem details, such as a proxy's
+    /// page.
     Http {
         status: u16,
+        headers: Box<http::HeaderMap>,
     },
     /// The transport failed to send the request or read the response.
     Transport(tower::BoxError),
-    Protocol(String),
+    /// A response the client can't read as the contract says.
+    Protocol {
+        message: String,
+        headers: Box<http::HeaderMap>,
+    },
+    /// The arguments didn't match the operation.
     Encode(String),
+}
+
+#[cfg(feature = "client")]
+impl<E> CallError<E> {
+    /// The response's headers, for a failure that came with one.
+    pub fn headers(&self) -> Option<&http::HeaderMap> {
+        match self {
+            Self::Application { headers, .. }
+            | Self::Framework { headers, .. }
+            | Self::Http { headers, .. }
+            | Self::Protocol { headers, .. } => Some(headers),
+            Self::Transport(_) | Self::Encode(_) => None,
+        }
+    }
 }
 
 #[cfg(feature = "client")]
 impl<E: fmt::Debug> fmt::Display for CallError<E> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Application(error) => write!(f, "application error: {error:?}"),
-            Self::Framework(error) => match &error.detail {
-                Some(detail) => write!(f, "{} ({}): {detail}", error.code, error.status),
-                None => write!(f, "{} ({})", error.code, error.status),
+            Self::Application { error, .. } => write!(f, "application error: {error:?}"),
+            Self::Framework { fault, .. } => match &fault.detail {
+                Some(detail) => write!(f, "{} ({}): {detail}", fault.code, fault.status),
+                None => write!(f, "{} ({})", fault.code, fault.status),
             },
-            Self::Http { status } => write!(f, "unrecognized HTTP response: {status}"),
+            Self::Http { status, .. } => write!(f, "unrecognized HTTP response: {status}"),
             Self::Transport(error) => error.fmt(f),
-            Self::Protocol(message) | Self::Encode(message) => f.write_str(message),
+            Self::Protocol { message, .. } | Self::Encode(message) => f.write_str(message),
         }
     }
 }

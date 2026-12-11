@@ -188,7 +188,10 @@ async fn the_server_stamps_the_problem_type_on_every_error() {
     let client = orders::http::Client::new(base).unwrap();
     assert!(matches!(
         client.get(0).await,
-        Err(CallError::Application(OrderError::OrderMissing))
+        Err(CallError::Application {
+            error: OrderError::OrderMissing,
+            ..
+        })
     ));
     client.get(1).await.unwrap();
 }
@@ -218,7 +221,7 @@ async fn the_rust_client_accepts_only_the_services_problem_types() {
     });
     let server = serve(answering(genuine_fault, 403)).await;
     let client = orders::http::Client::new(&server.base).unwrap();
-    let Err(CallError::Framework(fault)) = client.get(1).await else {
+    let Err(CallError::Framework { fault, .. }) = client.get(1).await else {
         panic!("expected the service's fault")
     };
     assert_eq!(fault.code, "access_denied");
@@ -230,7 +233,10 @@ async fn the_rust_client_accepts_only_the_services_problem_types() {
     let client = orders::http::Client::new(&server.base).unwrap();
     assert!(matches!(
         client.get(1).await,
-        Err(CallError::Application(OrderError::OrderMissing))
+        Err(CallError::Application {
+            error: OrderError::OrderMissing,
+            ..
+        })
     ));
 
     // A gateway's JSON in the same shape, with no type, a type of its own,
@@ -243,7 +249,10 @@ async fn the_rust_client_accepts_only_the_services_problem_types() {
         let server = serve(answering(body.clone(), 502)).await;
         let client = orders::http::Client::new(&server.base).unwrap();
         assert!(
-            matches!(client.get(1).await, Err(CallError::Http { status: 502 })),
+            matches!(
+                client.get(1).await,
+                Err(CallError::Http { status: 502, .. })
+            ),
             "{body} passed as the service's answer"
         );
     }
@@ -259,7 +268,10 @@ async fn an_application_whose_contracts_agree_checks_the_base_in_one_client() {
     let client = agreeing::http::Client::new(&server.base).unwrap();
     assert!(matches!(
         client.refunds().get(1).await,
-        Err(CallError::Application(OrderError::OrderMissing))
+        Err(CallError::Application {
+            error: OrderError::OrderMissing,
+            ..
+        })
     ));
 
     let proxy = json!({ "status": 502, "code": "bad_gateway" });
@@ -267,7 +279,7 @@ async fn an_application_whose_contracts_agree_checks_the_base_in_one_client() {
     let client = agreeing::http::Client::new(&server.base).unwrap();
     assert!(matches!(
         client.orders().get(1).await,
-        Err(CallError::Http { status: 502 })
+        Err(CallError::Http { status: 502, .. })
     ));
 
     let typescript = splinekit_typescript::Typescript::new()
@@ -355,4 +367,64 @@ for (const body of [
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
+}
+
+/// Like [`answering`], with a request id on the answer.
+fn answering_traced(body: String, status: u16, content_type: &'static str) -> axum::Router {
+    axum::Router::new().route(
+        "/orders/{id}",
+        axum::routing::get(move || {
+            let body = body.clone();
+            async move {
+                axum::response::Response::builder()
+                    .status(status)
+                    .header("content-type", content_type)
+                    .header("x-request-id", "req-7")
+                    .body(axum::body::Body::from(body))
+                    .unwrap()
+            }
+        }),
+    )
+}
+
+/// Every failure that came with a response keeps its headers (a request id,
+/// a `Retry-After`), as the TypeScript client's do.
+#[tokio::test]
+async fn a_rust_failure_that_came_with_a_response_keeps_its_headers() {
+    let answers = [
+        (json!({ "type": format!("{BASE}/order-missing"), "status": 404, "code": "order_missing" }).to_string(), 404, "application/problem+json"),
+        (json!({ "type": format!("{BASE}/access-denied"), "status": 403, "code": "access_denied" }).to_string(), 403, "application/problem+json"),
+        ("<html>bad gateway</html>".to_owned(), 502, "text/html"),
+        ("{".to_owned(), 200, "application/json"),
+    ];
+    let mut kinds = Vec::new();
+    for (body, status, content_type) in answers {
+        let server = serve(answering_traced(body, status, content_type)).await;
+        let client = orders::http::Client::new(&server.base).unwrap();
+        let error = client.get(1).await.expect_err("a failure");
+        kinds.push(match &error {
+            CallError::Application {
+                error: OrderError::OrderMissing,
+                ..
+            } => "application",
+            CallError::Framework { fault, .. } if fault.code == "access_denied" => "framework",
+            CallError::Http { status: 502, .. } => "http",
+            CallError::Protocol { .. } => "protocol",
+            other => panic!("unexpected {other:?}"),
+        });
+        assert_eq!(
+            error
+                .headers()
+                .and_then(|headers| headers.get("x-request-id"))
+                .and_then(|value| value.to_str().ok()),
+            Some("req-7"),
+            "{error:?} keeps its response's headers"
+        );
+    }
+    assert_eq!(kinds, ["application", "framework", "http", "protocol"]);
+    // A call that never reached the service has none.
+    let client = orders::http::Client::new("http://127.0.0.1:9").unwrap();
+    let error = client.get(1).await.expect_err("nothing listens there");
+    assert!(matches!(error, CallError::Transport(_)), "{error:?}");
+    assert!(error.headers().is_none());
 }

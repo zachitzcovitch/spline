@@ -7,6 +7,14 @@ release yet; the workspace version is a development version.
 
 ### Added
 
+- Rust: every failure that came with a response keeps its `headers`, as the
+  TypeScript client's do. `CallError`'s `Application`, `Framework`, `Http` and
+  `Protocol` are struct variants with a boxed `headers` field (`Application {
+  error, headers }`, `Framework { fault, headers }`, …), and
+  `CallError::headers()` reads them for any kind. Matches add `..`. A call
+  naming an operation the client doesn't have is now `Encode`, not
+  `Protocol`, since no response was involved.
+
 - TypeScript: every failure that came with a response carries its `headers`:
   `http`, `framework` and `protocol` failures, and an application error's
   context (`{ status, headers }`). A caller can read the service's request id

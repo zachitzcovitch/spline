@@ -42,11 +42,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     client.delete(created.id.clone()).await?;
     assert!(matches!(
         client.get(created.id).await,
-        Err(CallError::Application(ApiError::NotFound))
+        Err(CallError::Application {
+            error: ApiError::NotFound,
+            ..
+        })
     ));
     println!("Replaced, partially updated, and deleted the user");
     match client.get(UserId("missing".into())).await {
-        Err(CallError::Application(ApiError::NotFound)) => println!("Handled typed NotFound error"),
+        Err(CallError::Application {
+            error: ApiError::NotFound,
+            ..
+        }) => println!("Handled typed NotFound error"),
         result => return Err(format!("unexpected missing-user response: {result:?}").into()),
     }
     Ok(())

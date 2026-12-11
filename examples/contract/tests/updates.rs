@@ -119,17 +119,17 @@ async fn native_client_replaces_updates_clears_and_deletes_a_resource() {
                 }
             )
             .await,
-        Err(CallError::Application(_))
+        Err(CallError::Application { .. })
     ));
     assert_eq!(client.get(id.clone()).await.unwrap(), cleared);
     client.delete(id.clone()).await.unwrap();
     assert!(matches!(
         client.get(id.clone()).await,
-        Err(CallError::Application(_))
+        Err(CallError::Application { .. })
     ));
     assert!(matches!(
         client.delete(id).await,
-        Err(CallError::Application(_))
+        Err(CallError::Application { .. })
     ));
 }
 
@@ -248,7 +248,7 @@ async fn native_client_rejects_wrong_status_and_noncompliant_no_content_framing(
         assert!(
             matches!(
                 client.delete(UserId("x".into())).await,
-                Err(CallError::Protocol(_))
+                Err(CallError::Protocol { .. })
             ),
             "{raw:?}"
         );

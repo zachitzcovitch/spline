@@ -237,7 +237,10 @@ async fn rust_and_generated_typescript_clients_call_the_same_server() {
     assert_eq!(client.get(created.id.clone()).await.unwrap(), created);
     assert!(matches!(
         client.get(UserId("missing".into())).await,
-        Err(CallError::Application(ApiError::NotFound))
+        Err(CallError::Application {
+            error: ApiError::NotFound,
+            ..
+        })
     ));
     assert!(matches!(
         client
@@ -246,7 +249,10 @@ async fn rust_and_generated_typescript_clients_call_the_same_server() {
                 tags: vec![]
             })
             .await,
-        Err(CallError::Application(ApiError::InvalidName { .. }))
+        Err(CallError::Application {
+            error: ApiError::InvalidName { .. },
+            ..
+        })
     ));
 
     let formats = Formats {
@@ -445,7 +451,10 @@ async fn encoded_paths_scalar_queries_and_base_prefixes_round_trip() {
     assert!(client.command(false).await.is_ok());
     assert!(matches!(
         client.command(true).await,
-        Err(CallError::Application(EchoError::Rejected))
+        Err(CallError::Application {
+            error: EchoError::Rejected,
+            ..
+        })
     ));
     let value = "slash/space ?#%ü";
     let note = "query &+?/ü";
@@ -523,7 +532,10 @@ async fn request_scoped_factory_receives_headers_and_middleware_extensions() {
     let client = users::Client::new(&server.base).unwrap();
     assert!(matches!(
         client.get(UserId("user_1".into())).await,
-        Err(CallError::Framework(http::Fault { status: 401, .. }))
+        Err(CallError::Framework {
+            fault: http::Fault { status: 401, .. },
+            ..
+        })
     ));
     let mut headers = reqwest::header::HeaderMap::new();
     headers.insert("x-test-token", "secret".parse().unwrap());
@@ -581,18 +593,18 @@ async fn client_distinguishes_protocol_http_and_transport_failures() {
     for case in ["shape", "json", "status", "error"] {
         assert!(matches!(
             client.get(UserId(case.into())).await,
-            Err(CallError::Protocol(_))
+            Err(CallError::Protocol { .. })
         ));
     }
     assert!(matches!(
         client.get(UserId("proxy".into())).await,
-        Err(CallError::Http { status: 503 })
+        Err(CallError::Http { status: 503, .. })
     ));
     assert!(matches!(
         client.get(UserId("gateway".into())).await,
-        Err(CallError::Http { status: 502 })
+        Err(CallError::Http { status: 502, .. })
     ));
-    let Err(CallError::Framework(fault)) = client.get(UserId("fault".into())).await else {
+    let Err(CallError::Framework { fault, .. }) = client.get(UserId("fault".into())).await else {
         panic!("framework fault")
     };
     assert_eq!(
@@ -673,7 +685,7 @@ async fn http_accepts_the_same_typed_operation_middleware_and_maps_service_failu
     let server = serve(users::get::router(failed, error_status).unwrap()).await;
     assert!(
         matches!(users::Client::new(&server.base).unwrap().get(UserId("user_1".into())).await,
-        Err(CallError::Framework(http::Fault { status: 500, code, .. })) if code == "service_failure")
+        Err(CallError::Framework { fault: http::Fault { status: 500, code, .. }, .. }) if code == "service_failure")
     );
 }
 

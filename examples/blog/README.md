@@ -330,7 +330,7 @@ const draft = valueOrThrow(await alice.posts.create(newPost), "Create draft");
 ```
 
 Rust returns `Result<Post, CallError<PostError>>`. The workflow uses `?` to propagate
-unexpected failures and matches `CallError::Application(PostError::Forbidden)` to
+unexpected failures and matches `CallError::Application { error: PostError::Forbidden, .. }` to
 handle the expected error from Bob's publish attempt.
 
 TypeScript returns a discriminated result. The example-local `valueOrThrow` helper

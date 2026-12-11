@@ -91,7 +91,13 @@ async fn a_refusal_before_reading_a_large_file_arrives_as_its_status() {
     for _ in 0..3 {
         let error = client.put_file("taken".into(), large()).await.unwrap_err();
         assert!(
-            matches!(error, CallError::Application(Refused::NameTaken)),
+            matches!(
+                error,
+                CallError::Application {
+                    error: Refused::NameTaken,
+                    ..
+                }
+            ),
             "{error:?}"
         );
     }
@@ -107,7 +113,13 @@ async fn a_refusal_part_way_through_a_large_file_arrives_as_its_status() {
             .await
             .unwrap_err();
         assert!(
-            matches!(error, CallError::Application(Refused::TooMuch)),
+            matches!(
+                error,
+                CallError::Application {
+                    error: Refused::TooMuch,
+                    ..
+                }
+            ),
             "{error:?}"
         );
     }
@@ -149,7 +161,13 @@ async fn a_refusal_before_reading_a_slow_large_file_arrives_as_its_status() {
             .with_content_type("application/octet-stream");
         let error = client.put_file("taken".into(), upload).await.unwrap_err();
         assert!(
-            matches!(error, CallError::Application(Refused::NameTaken)),
+            matches!(
+                error,
+                CallError::Application {
+                    error: Refused::NameTaken,
+                    ..
+                }
+            ),
             "{error:?}"
         );
     }

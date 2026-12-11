@@ -97,14 +97,20 @@ async fn both_clients_share_authentication_state_configuration_and_typed_resourc
     let anonymous = api::Client::new(&server.base).unwrap();
     assert!(matches!(
         anonymous.users().get("alice".into()).await,
-        Err(CallError::Framework(Fault { status: 401, .. }))
+        Err(CallError::Framework {
+            fault: Fault { status: 401, .. },
+            ..
+        })
     ));
     assert!(matches!(
         anonymous
             .posts()
             .create(NewPost { title: "no".into() })
             .await,
-        Err(CallError::Framework(Fault { status: 401, .. }))
+        Err(CallError::Framework {
+            fault: Fault { status: 401, .. },
+            ..
+        })
     ));
     assert_eq!(
         count.load(Ordering::SeqCst),
@@ -139,7 +145,10 @@ async fn both_clients_share_authentication_state_configuration_and_typed_resourc
     );
     assert!(matches!(
         bob.posts().publish(created.id.clone()).await,
-        Err(CallError::Application(PostError::Forbidden))
+        Err(CallError::Application {
+            error: PostError::Forbidden,
+            ..
+        })
     ));
     assert!(
         alice
@@ -152,16 +161,25 @@ async fn both_clients_share_authentication_state_configuration_and_typed_resourc
     );
     assert!(matches!(
         alice.users().get("missing".into()).await,
-        Err(CallError::Application(UserError::NotFound))
+        Err(CallError::Application {
+            error: UserError::NotFound,
+            ..
+        })
     ));
     assert!(matches!(
         alice.posts().create(NewPost { title: " ".into() }).await,
-        Err(CallError::Application(PostError::InvalidTitle))
+        Err(CallError::Application {
+            error: PostError::InvalidTitle,
+            ..
+        })
     ));
     alice.posts().delete(created.id.clone()).await.unwrap();
     assert!(matches!(
         alice.posts().get(created.id).await,
-        Err(CallError::Application(PostError::NotFound))
+        Err(CallError::Application {
+            error: PostError::NotFound,
+            ..
+        })
     ));
 
     let output = tokio::time::timeout(
@@ -205,11 +223,11 @@ async fn one_response_policy_applies_to_every_native_resource() {
     let strict = compatible.with_response_policy(ResponsePolicy::Strict);
     assert!(matches!(
         strict.users().get("alice".into()).await,
-        Err(CallError::Protocol(_))
+        Err(CallError::Protocol { .. })
     ));
     assert!(matches!(
         strict.posts().get("post_1".into()).await,
-        Err(CallError::Protocol(_))
+        Err(CallError::Protocol { .. })
     ));
 }
 
@@ -376,7 +394,10 @@ async fn same_module_http_resources_work_directly_and_compose_with_explicit_comp
     assert_eq!(direct.lookup("alice".into()).await.unwrap().id, "alice");
     assert!(matches!(
         direct.lookup("missing".into()).await,
-        Err(CallError::Application(UserError::NotFound))
+        Err(CallError::Application {
+            error: UserError::NotFound,
+            ..
+        })
     ));
     let client = mixed::http::Client::new(&server.base).unwrap();
     assert_eq!(

@@ -47,7 +47,10 @@ async fn run(base_url: &str) -> Result<()> {
     // -------- Handle Bob's expected Forbidden error --------
 
     match bob.posts().publish(draft.id.clone()).await {
-        Err(CallError::Application(PostError::Forbidden)) => {
+        Err(CallError::Application {
+            error: PostError::Forbidden,
+            ..
+        }) => {
             println!("Bob cannot publish Alice's post (typed Forbidden)");
         }
         other => return Err(format!("expected Forbidden, received {other:?}").into()),

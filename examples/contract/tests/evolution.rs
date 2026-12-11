@@ -176,7 +176,7 @@ async fn old_native_client_accepts_additive_responses_and_optional_inputs() {
         v1::Event::Item { id: "known".into() }
     );
     assert!(matches!(client.get("existing-error".into()).await,
-        Err(CallError::Application(v1::ApiError::Missing { message })) if message == "missing"));
+        Err(CallError::Application { error: v1::ApiError::Missing { message }, .. }) if message == "missing"));
 }
 
 #[tokio::test]
@@ -188,12 +188,12 @@ async fn strict_policy_rejects_additions_but_still_accepts_the_original_server()
     for id in ["existing", "existing-error"] {
         assert!(matches!(
             strict.get(id.into()).await,
-            Err(CallError::Protocol(_))
+            Err(CallError::Protocol { .. })
         ));
     }
     assert!(matches!(
         strict.event("known".into()).await,
-        Err(CallError::Protocol(_))
+        Err(CallError::Protocol { .. })
     ));
     let old =
         serve(v1::users::http::router(Old, |_: &v1::ApiError| StatusCode::NOT_FOUND).unwrap())
@@ -213,18 +213,18 @@ async fn new_variants_and_invalid_known_fields_remain_protocol_failures() {
     let client = v1::users::http::Client::new(&server.base).unwrap();
     assert!(matches!(
         client.get("new-state".into()).await,
-        Err(CallError::Protocol(_))
+        Err(CallError::Protocol { .. })
     ));
     // An error code the old contract doesn't declare reaches it as a fault
     // with that code, not as a protocol failure.
-    let Err(CallError::Framework(fault)) = client.get("new-error".into()).await else {
+    let Err(CallError::Framework { fault, .. }) = client.get("new-error".into()).await else {
         panic!("undeclared error code")
     };
     assert_eq!(fault.code, "busy");
     for id in ["new-variant", "ambiguous"] {
         assert!(matches!(
             client.event(id.into()).await,
-            Err(CallError::Protocol(_))
+            Err(CallError::Protocol { .. })
         ));
     }
     // Bind a low-level client to deliberately malformed server responses while
@@ -247,7 +247,10 @@ async fn new_variants_and_invalid_known_fields_remain_protocol_failures() {
         let bad = serve(bad).await;
         let client = v1::users::http::Client::new(&bad.base).unwrap();
         assert!(
-            matches!(client.get("test".into()).await, Err(CallError::Protocol(_))),
+            matches!(
+                client.get("test".into()).await,
+                Err(CallError::Protocol { .. })
+            ),
             "{case}"
         );
     }
@@ -270,7 +273,10 @@ async fn required_input_additions_break_old_requests_and_unknown_inputs_stay_rej
                 state: v1::State::Active
             })
             .await,
-        Err(CallError::Framework(http::Fault { status: 400, .. }))
+        Err(CallError::Framework {
+            fault: http::Fault { status: 400, .. },
+            ..
+        })
     ));
     let new = serve(new_router()).await;
     let client = reqwest::Client::new();

@@ -336,7 +336,13 @@ async fn the_handler_may_refuse_before_reading_the_file() {
         .await
         .unwrap_err();
     assert!(
-        matches!(error, CallError::Application(Refused::NameTaken)),
+        matches!(
+            error,
+            CallError::Application {
+                error: Refused::NameTaken,
+                ..
+            }
+        ),
         "{error:?}"
     );
     assert_eq!(reads.load(Ordering::SeqCst), 0);

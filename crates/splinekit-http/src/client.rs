@@ -246,7 +246,7 @@ impl Client {
         let call = self
             .plans
             .get(operation)
-            .ok_or_else(|| CallError::Protocol("unknown operation".into()))?;
+            .ok_or_else(|| CallError::Encode("unknown operation".into()))?;
         let plan = &call.http;
         let value =
             serde_json::to_value(input).map_err(|error| CallError::Encode(error.to_string()))?;
@@ -308,6 +308,13 @@ impl Client {
             .await
             .map_err(CallError::Transport)?;
         let status = response.status().as_u16();
+        // Every failure from here on came with this response: it keeps its
+        // headers.
+        let headers = Box::new(response.headers().clone());
+        let protocol = |message: String| CallError::Protocol {
+            message,
+            headers: headers.clone(),
+        };
         let json = json_content_type(
             response
                 .headers()
@@ -319,33 +326,28 @@ impl Client {
                 if response.headers().contains_key(header::CONTENT_LENGTH)
                     || response.headers().contains_key(header::TRANSFER_ENCODING)
                 {
-                    return Err(CallError::Protocol("invalid 204 response headers".into()));
+                    return Err(protocol("invalid 204 response headers".into()));
                 }
                 if !response.body().is_empty() {
-                    return Err(CallError::Protocol(
-                        "204 response must have an empty body".into(),
-                    ));
+                    return Err(protocol("204 response must have an empty body".into()));
                 }
                 // The generated contract requires unit. Decode its unit value
                 // locally; there is deliberately no JSON body to parse.
                 return serde_json::from_value(Value::Null)
-                    .map_err(|error| CallError::Protocol(error.to_string()));
+                    .map_err(|error| protocol(error.to_string()));
             }
             if !json {
-                return Err(CallError::Protocol(
-                    "invalid success response headers".into(),
-                ));
+                return Err(protocol("invalid success response headers".into()));
             }
             let value: Value = serde_json::from_slice(response.body())
-                .map_err(|error| CallError::Protocol(error.to_string()))?;
+                .map_err(|error| protocol(error.to_string()))?;
             let value =
                 response::project(&value, &call.output, &self.schemas, self.response_policy)
-                    .map_err(CallError::Protocol)?;
-            return serde_json::from_value(value)
-                .map_err(|error| CallError::Protocol(error.to_string()));
+                    .map_err(protocol)?;
+            return serde_json::from_value(value).map_err(|error| protocol(error.to_string()));
         }
         if status < 400 {
-            return Err(CallError::Protocol(format!(
+            return Err(protocol(format!(
                 "unexpected success/redirect status {status}"
             )));
         }
@@ -371,7 +373,7 @@ impl Client {
                     })
             });
         let Some(mut problem) = problem else {
-            return Err(CallError::Http { status });
+            return Err(CallError::Http { status, headers });
         };
         let code = problem["code"].as_str().unwrap_or_default().to_owned();
         // A code the operation declares at this status is an application
@@ -385,7 +387,7 @@ impl Client {
         let declares = declared
             .map(|shape| application_error_codes(shape, &self.schemas))
             .transpose()
-            .map_err(|error| CallError::Protocol(error.to_string()))?
+            .map_err(|error| protocol(error.to_string()))?
             .is_some_and(|codes| codes.contains(&code));
         if let (true, Some(shape)) = (declares, declared) {
             for member in PROBLEM_MEMBERS {
@@ -397,19 +399,22 @@ impl Client {
                 &self.schemas,
                 self.response_policy,
             )
-            .map_err(CallError::Protocol)?;
-            let error = serde_json::from_value(value)
-                .map_err(|error| CallError::Protocol(error.to_string()))?;
-            return Err(CallError::Application(error));
+            .map_err(protocol)?;
+            let error =
+                serde_json::from_value(value).map_err(|error| protocol(error.to_string()))?;
+            return Err(CallError::Application { error, headers });
         }
-        Err(CallError::Framework(Fault {
-            status,
-            code,
-            detail: problem
-                .get("detail")
-                .and_then(Value::as_str)
-                .map(str::to_owned),
-        }))
+        Err(CallError::Framework {
+            fault: Fault {
+                status,
+                code,
+                detail: problem
+                    .get("detail")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+            },
+            headers,
+        })
     }
 }
 

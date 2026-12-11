@@ -187,12 +187,15 @@ async fn derived_statuses_and_serialized_metadata_agree_with_real_http_and_typed
                 *other_status == status
             );
         }
-        let Err(CallError::Application(error)) = native.items().get(kind).await else {
+        let Err(CallError::Application { error, .. }) = native.items().get(kind).await else {
             panic!("typed error")
         };
         assert_eq!(serde_json::to_value(error).unwrap(), payload);
     }
-    let Err(CallError::Application(Problem::Unavailable { message })) = native.health().get().await
+    let Err(CallError::Application {
+        error: Problem::Unavailable { message },
+        ..
+    }) = native.health().get().await
     else {
         panic!("typed error")
     };
@@ -330,7 +333,10 @@ async fn custom_policies_override_defaults_and_remain_opaque_without_a_declarati
     let client = items::http::Client::new(&server.base).unwrap();
     assert!(matches!(
         client.get(0).await,
-        Err(CallError::Application(ApiError::NotFound))
+        Err(CallError::Application {
+            error: ApiError::NotFound,
+            ..
+        })
     ));
 
     struct Override;

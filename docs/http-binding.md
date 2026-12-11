@@ -419,12 +419,18 @@ The generated methods return `Result<Output, splinekit::http::CallError<ApiError
 
 | Variant | Meaning |
 | --- | --- |
-| `Application(E)` | A decoded, declared application error. |
-| `Framework(Fault)` | A framework fault (or an error code this client doesn't declare), with its status, code and optional developer `detail`. |
-| `Http { status }` | An error response that isn't problem details from the service. |
+| `Application { error, headers }` | A decoded, declared application error. |
+| `Framework { fault, headers }` | A framework fault (or an error code this client doesn't declare), with its status, code and optional developer `detail`. |
+| `Http { status, headers }` | An error response that isn't problem details from the service. |
 | `Transport(BoxError)` | The transport failed to send the request or read the response. |
-| `Protocol(String)` | Unexpected success status or headers, invalid response data, or a declared error code whose body doesn't decode. |
-| `Encode(String)` | Arguments could not be encoded for their binding. |
+| `Protocol { message, headers }` | Unexpected success status or headers, invalid response data, or a declared error code whose body doesn't decode. |
+| `Encode(String)` | Arguments could not be encoded for their binding (or the operation isn't the client's). |
+
+Each failure that came with a response keeps its `headers` (boxed), so a
+caller can read a request id or `Retry-After`; `error.headers()` reads them
+whatever the kind, and is `None` for `Transport` and `Encode`. Match the
+variant you need and leave the headers out with `..`:
+`Err(CallError::Application { error: UserError::NotFound, .. })`.
 
 Native clients now validate response JSON against the known output/error shape
 before Serde decoding. The default `ResponsePolicy::Compatible` projects closed
